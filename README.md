@@ -93,24 +93,22 @@ There are several options for what to do with that value:
   </p>
 
 + ### Web Interface (Water Meter) 💻
-  <p align="center">
-    <img src="images/watermeter.jpg" width="600"> 
-  </p>
-
-+ ### AI-on-the-edge-device on an Electrical Power Meter ⚡
-  <p align="center">
-    <img src="images/powermeter.jpg" width="600"> 
-  </p>
-
-+ ### ESPHome Port 🏠
-  The [ESPHome port](esphome/README.md) runs the same image processing and models as ESPHome firmware
-  for Home Assistant, with a new web interface for setup, model upload and network settings.
-  It can be tried without hardware in the QEMU emulation.
+  The [ESPHome firmware](esphome/README.md) shows the reading, the last picture and the result of every
+  digit and dial. It can be tried without hardware in the QEMU emulation.
   <p align="center">
     <img src="esphome/docs/images/overview.jpg" width="600">
   </p>
+
++ ### Setup in the Web Interface 🛠️
+  A guided setup (picture, markers, digits, dials, reading, backup) and a device page for model upload,
+  network and time. Digits only (e.g. electrical power meters) work the same way.
   <p align="center">
     <img src="esphome/docs/images/setup-digits.jpg" width="295"> <img src="esphome/docs/images/device.jpg" width="295">
+  </p>
+
++ ### On the Phone 📱
+  <p align="center">
+    <img src="esphome/docs/images/mobile.jpg" width="600">
   </p>
 
 ---
