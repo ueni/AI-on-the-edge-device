@@ -18,6 +18,8 @@ int main() {
   // The same behaviour is covered by test_esphome_readout.cpp.
   RUN_TEST(test_analogToDigit_Standard);
   RUN_TEST(test_analogToDigit_Transition);
+  RUN_TEST(test_analogToDigit_ContinuousLastDigit);
+  RUN_TEST(test_doFlowPP_ContinuousLastDigit);
   run_esphome_readout_tests();
   printf("\n%d assertions, %d failures\n", g_test_asserts, g_test_failures);
   return g_test_failures == 0 ? 0 : 1;

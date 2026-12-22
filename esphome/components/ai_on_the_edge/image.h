@@ -60,8 +60,8 @@ class RgbImage {
 /// Read width and height from the SOF marker of a JPEG image.
 bool jpeg_dimensions(const uint8_t *data, size_t len, int *width, int *height);
 
-/// Rotate `img` by `angle` degrees around (cx, cy). `tmp` is used as work buffer and must have the
-/// same buffer size. With `flip` the image dimensions are swapped (portrait <-> landscape).
+/// Rotate `img` by `angle` degrees around (cx, cy). `tmp` is used as work buffer (allocated as needed).
+/// Uncovered areas are filled black. With `flip` the image dimensions are swapped (portrait <-> landscape).
 /// Port of CRotateImage::Rotate / RotateAntiAliasing.
 void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy, bool antialiasing, bool flip = false);
 

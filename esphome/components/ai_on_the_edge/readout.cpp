@@ -37,7 +37,7 @@ static std::string int_to_string(int value) {
 // ---------------------------------------------------------------------------------------------
 
 int pointer_eval_hybrid(float number, float number_of_predecessors, int eval_predecessors, bool analog_predecessors,
-                        float analog_to_digit_transition_start) {
+                        float analog_to_digit_transition_start, bool continuous_last_digit) {
   int result;
   int result_after_decimal_point = ((int) floor(number * 10)) % 10;
   int result_before_decimal_point = ((int) floor(number) + 10) % 10;
@@ -51,7 +51,7 @@ int pointer_eval_hybrid(float number, float number_of_predecessors, int eval_pre
 
   if (analog_predecessors) {
     return pointer_eval_analog_to_digit(number, number_of_predecessors, eval_predecessors,
-                                        analog_to_digit_transition_start);
+                                        analog_to_digit_transition_start, continuous_last_digit);
   }
 
   if ((number_of_predecessors >= DIGIT_TRANSITION_AREA_PREDECESSOR) &&
@@ -87,7 +87,24 @@ int pointer_eval_hybrid(float number, float number_of_predecessors, int eval_pre
 }
 
 int pointer_eval_analog_to_digit(float number, float numeral_preceder, int eval_predecessors,
-                                 float analog_to_digit_transition_start) {
+                                 float analog_to_digit_transition_start, bool continuous_last_digit) {
+  // Drum geared continuously to the first analog pointer: its position is digit + pointer/10, so there is
+  // no step to detect. Remove the pointer's share and round (tolerates +/-0.5, wraps 9 <-> 0).
+  if (continuous_last_digit) {
+    float pointer = numeral_preceder;
+    // Near 0 the pointer can be read on the wrong side; the analog evaluation (eval_predecessors) decided
+    // the side already: 9.8 evaluated as 0 -> -0.2, 0.1 evaluated as 9 -> 10.1
+    if (eval_predecessors >= 0) {
+      int pointer_before_decimal_point = (int) floor(pointer);
+      if (pointer_before_decimal_point - eval_predecessors >= 5) {
+        pointer -= 10;
+      } else if (eval_predecessors - pointer_before_decimal_point >= 5) {
+        pointer += 10;
+      }
+    }
+    return ((int) round(number - pointer / 10.0) + 10) % 10;
+  }
+
   int result;
   int result_after_decimal_point = ((int) floor(number * 10)) % 10;
   int result_before_decimal_point = ((int) floor(number) + 10) % 10;
@@ -135,7 +152,8 @@ int pointer_eval_analog(float number, int numeral_preceder) {
 bool supports_extended_resolution(ModelType type) { return type != ModelType::DIGIT; }
 
 std::string get_readout(ModelType type, const std::vector<RoiResult> &rois, bool extended_resolution, int prev,
-                        float before_narrow_analog, float analog_to_digit_transition_start) {
+                        float before_narrow_analog, float analog_to_digit_transition_start,
+                        bool continuous_last_digit) {
   std::string result;
   if (rois.empty())
     return result;
@@ -181,7 +199,8 @@ std::string get_readout(ModelType type, const std::vector<RoiResult> &rois, bool
         prev = result_before_decimal_point;
       } else {
         if (before_narrow_analog >= 0) {
-          prev = pointer_eval_hybrid(number, before_narrow_analog, prev, true, analog_to_digit_transition_start);
+          prev = pointer_eval_hybrid(number, before_narrow_analog, prev, true, analog_to_digit_transition_start,
+                                     continuous_last_digit);
         } else {
           prev = pointer_eval_hybrid(number, prev, prev);
         }
@@ -385,7 +404,7 @@ NumberResult NumberEvaluator::evaluate(ModelType digit_type, const std::vector<R
   if (has_digits) {
     if (has_analogs) {
       raw = get_readout(digit_type, digits, false, previous_digit, analogs[0].value,
-                        this->config.analog_to_digit_transition_start) +
+                        this->config.analog_to_digit_transition_start, this->config.continuous_last_digit) +
             raw;
     } else {
       // extended resolution only if there are no analog pointers

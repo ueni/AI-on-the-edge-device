@@ -11,11 +11,14 @@ class ClassFlowCNNGeneral {
   virtual ~ClassFlowCNNGeneral() = default;
 
  protected:
-  int PointerEvalAnalogToDigitNew(float number, float numeral_preceder, int eval_predecessors, float start) {
-    return esphome::ai_on_the_edge::pointer_eval_analog_to_digit(number, numeral_preceder, eval_predecessors, start);
+  int PointerEvalAnalogToDigitNew(float number, float numeral_preceder, int eval_predecessors, float start,
+                                  bool continuous = false) {
+    return esphome::ai_on_the_edge::pointer_eval_analog_to_digit(number, numeral_preceder, eval_predecessors, start,
+                                                                 continuous);
   }
-  int PointerEvalHybridNew(float number, float pred, int eval_pred, bool analog = false, float start = 9.2f) {
-    return esphome::ai_on_the_edge::pointer_eval_hybrid(number, pred, eval_pred, analog, start);
+  int PointerEvalHybridNew(float number, float pred, int eval_pred, bool analog = false, float start = 9.2f,
+                           bool continuous = false) {
+    return esphome::ai_on_the_edge::pointer_eval_hybrid(number, pred, eval_pred, analog, start, continuous);
   }
   int PointerEvalAnalogNew(float number, int pred) {
     return esphome::ai_on_the_edge::pointer_eval_analog(number, pred);

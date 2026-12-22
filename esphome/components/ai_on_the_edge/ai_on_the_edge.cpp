@@ -272,6 +272,7 @@ static bool parse_config(const std::string &json, ParsedConfig &cfg, std::string
     NumberConfig &c = def.cfg;
     c.decimal_shift = n["decimal_shift"] | 0;
     c.analog_to_digit_transition_start = n["analog_to_digit_transition_start"] | 9.2f;
+    c.continuous_last_digit = n["continuous_last_digit"] | false;
     c.change_rate_threshold = n["change_rate_threshold"] | 2;
     c.use_previous_value = n["use_previous_value"] | true;
     c.allow_negative_rates = n["allow_negative_rates"] | false;

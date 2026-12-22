@@ -36,3 +36,4 @@ std::string process_doFlow(UnderTestPost *p);
 void setPreValue(UnderTestPost *p, double v);
 void setAllowNegatives(UnderTestPost *p, bool v);
 void setAnalogdigitTransistionStart(UnderTestPost *p, float v);
+void setContinuousLastDigit(UnderTestPost *p, bool v);

@@ -160,8 +160,13 @@ bool jpeg_dimensions(const uint8_t *data, size_t len, int *width, int *height) {
 // Rotation / translation
 // ---------------------------------------------------------------------------------------------
 
+// Value of pixels whose source lies outside the image (gaps of a rotation or translation). Black, like
+// the reference images rotated in the browser by the original firmware (upstream fix #4169): markers
+// reaching into the gap would otherwise be matched against the opposite colour.
+static constexpr uint8_t FILL_VALUE = 0;
+
 void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy, bool antialiasing, bool flip) {
-  if (!img.valid() || tmp.data() == nullptr || img.data() == nullptr)
+  if (!img.valid() || img.data() == nullptr || (angle == 0.0f && !flip))
     return;
   int org_width = img.width();
   int org_height = img.height();
@@ -207,7 +212,7 @@ void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy,
           p_target[1] = p[1];
           p_target[2] = p[2];
         } else {
-          p_target[0] = p_target[1] = p_target[2] = 255;
+          p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
         }
       } else {
         float x_source = m[0][0] * x + m[0][1] * y + m[0][2];
@@ -224,7 +229,7 @@ void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy,
           for (int c = 0; c < 3; c++)
             p_target[c] = (uint8_t) (p_ul[c] * q_ul + p_ur[c] * q_ur + p_ol[c] * q_ol + p_or[c] * q_or);
         } else {
-          p_target[0] = p_target[1] = p_target[2] = 255;
+          p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
         }
       }
     }
@@ -251,7 +256,7 @@ void translate_image(RgbImage &img, RgbImage &tmp, int dx, int dy) {
         p_target[1] = p[1];
         p_target[2] = p[2];
       } else {
-        p_target[0] = p_target[1] = p_target[2] = 255;
+        p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
       }
     }
   }

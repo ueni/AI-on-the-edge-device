@@ -43,9 +43,10 @@ static constexpr float DIGIT_TRANSITION_AREA_FORWARD = 9.7f;
 
 int pointer_eval_analog(float number, int numeral_preceder);
 int pointer_eval_analog_to_digit(float number, float numeral_preceder, int eval_predecessors,
-                                 float analog_to_digit_transition_start);
+                                 float analog_to_digit_transition_start, bool continuous_last_digit = false);
 int pointer_eval_hybrid(float number, float number_of_predecessors, int eval_predecessors,
-                        bool analog_predecessors = false, float analog_to_digit_transition_start = 9.2f);
+                        bool analog_predecessors = false, float analog_to_digit_transition_start = 9.2f,
+                        bool continuous_last_digit = false);
 
 /// Whether the model type supports extended resolution (all but DIGIT).
 bool supports_extended_resolution(ModelType type);
@@ -54,7 +55,7 @@ bool supports_extended_resolution(ModelType type);
 /// Port of ClassFlowCNNGeneral::getReadout().
 std::string get_readout(ModelType type, const std::vector<RoiResult> &rois, bool extended_resolution = false,
                         int prev = -1, float before_narrow_analog = -1.0f,
-                        float analog_to_digit_transition_start = 9.2f);
+                        float analog_to_digit_transition_start = 9.2f, bool continuous_last_digit = false);
 
 /// Comma separated raw values of every ROI. Port of ClassFlowCNNGeneral::getReadoutRawString().
 std::string get_readout_raw_string(ModelType type, const std::vector<RoiResult> &rois);
@@ -73,6 +74,8 @@ enum class RateType : uint8_t {
 struct NumberConfig {
   int decimal_shift{0};
   float analog_to_digit_transition_start{9.2f};
+  /// The last digit drum rolls continuously with the first analog pointer (drum = digit + pointer/10)
+  bool continuous_last_digit{false};
   int change_rate_threshold{2};
   bool use_previous_value{true};
   bool allow_negative_rates{false};

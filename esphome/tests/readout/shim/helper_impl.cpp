@@ -50,3 +50,4 @@ void setAnalogdigitTransistionStart(UnderTestPost *p, float v) {
   if (v != 0)
     p->evaluator.config.analog_to_digit_transition_start = v;
 }
+void setContinuousLastDigit(UnderTestPost *p, bool v) { p->evaluator.config.continuous_last_digit = v; }

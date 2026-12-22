@@ -132,6 +132,7 @@ let importedRefs = [null, null];  // marker positions from an imported config.in
 const PP_FIELDS = [
   ["decimal_shift", "Decimal shift", "int", 0],
   ["analog_to_digit_transition_start", "Analog to digit transition start", "float", 9.2],
+  ["continuous_last_digit", "Last digit rolls continuously with first pointer", "bool", false],
   ["change_rate_threshold", "Change rate threshold", "int", 2],
   ["use_previous_value", "Use previous value", "bool", true],
   ["allow_negative_rates", "Allow negative rates", "bool", false],
@@ -529,6 +530,7 @@ $("btnImport").onclick = () => {
       const n = getNum(key.substring(0, dot)), k = key.substring(dot + 1).toLowerCase();
       const map = {
         decimalshift: ["decimal_shift", parseInt], analogdigittransitionstart: ["analog_to_digit_transition_start", parseFloat],
+        continuouslastdigit: ["continuous_last_digit", bool],
         changeratethreshold: ["change_rate_threshold", parseInt], allownegativerates: ["allow_negative_rates", bool],
         extendedresolution: ["extended_resolution", bool], ignoreleadingnan: ["ignore_leading_nan", bool],
         checkdigitincreaseconsistency: ["check_digit_increase_consistency", bool],
