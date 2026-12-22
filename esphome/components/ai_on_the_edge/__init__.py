@@ -42,6 +42,7 @@ CONF_DEFAULT_CONFIG = "default_config"
 CONF_DEFAULT_MARKERS = "default_markers"
 CONF_FLASH_LIGHT = "flash_light"
 CONF_FLASH_BRIGHTNESS = "flash_brightness"
+CONF_FLASH_TX_POWER = "flash_tx_power"
 CONF_MODEL_STORAGE = "model_storage"
 CONF_NETWORK = "network"
 CONF_AP_SSID = "ap_ssid"
@@ -238,6 +239,11 @@ CONFIG_SCHEMA = cv.All(
             # web interface (expert mode). Only with an esp32_camera.
             cv.Optional(CONF_FLASH_LIGHT): cv.use_id(cg.EntityBase),
             cv.Optional(CONF_FLASH_BRIGHTNESS, default="50%"): cv.percentage,
+            # WiFi transmit power while the flash light is on: LED and transmit bursts together
+            # trip the brownout detector on weak supplies. 0dBm: unchanged.
+            cv.Optional(CONF_FLASH_TX_POWER, default="8.5dBm"): cv.All(
+                cv.decibel, cv.float_range(min=0, max=20.5)
+            ),
             cv.GenerateID(CONF_WEB_SERVER_BASE_ID): cv.use_id(
                 web_server_base.WebServerBase
             ),
@@ -334,6 +340,7 @@ async def to_code(config):
             cg.add_define("AIOTE_FLASH_LIGHT")
             cg.add(var.set_flash_light(await cg.get_variable(config[CONF_FLASH_LIGHT])))
             cg.add(var.set_flash_brightness(config[CONF_FLASH_BRIGHTNESS]))
+            cg.add(var.set_flash_tx_power(config[CONF_FLASH_TX_POWER]))
     base = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
     cg.add(var.set_web_server(base))
 

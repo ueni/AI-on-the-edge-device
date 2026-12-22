@@ -89,6 +89,7 @@ ai_on_the_edge:
     ntp_servers: []          # empty: the servers of the sntp time source
   flash_light: flash_light   # light switched on for a picture (esp32_camera only)
   flash_brightness: 50%      # default, adjustable in the web interface (expert mode)
+  flash_tx_power: 8.5dBm     # WiFi transmit power while the flash is on (brownouts); 0dBm: unchanged
   tensor_arena_size: 800kB   # in PSRAM, shared by both models
   image_timeout: 20s
   jpeg_quality: 85           # of the aligned image in the web interface
@@ -227,6 +228,20 @@ placed in the frame the firmware uses.
   the example uses the maximum, 80 MHz for both (`esp32: flash_frequency`, `psram: speed`; PSRAM
   at 80 MHz needs the flash at 80 MHz, otherwise ESP-IDF falls back to 40 MHz). The stable
   choice is 40 MHz for both.
+
+### Brownouts (restarts while a picture is taken)
+
+The flash LED and the WiFi transmit bursts together draw the highest current; on a weak supply the
+voltage dips and the ESP32 restarts (*Last restart: brownout* in the diagnostics). The firmware
+lowers the WiFi transmit power while the flash is on (`flash_tx_power`) and drives the LED with
+20 kHz PWM (`frequency` of the `ledc` output), so the capacitors of the board smooth its current.
+If it still happens:
+
+* lower the flash brightness (*Setup › Camera*, expert mode) and the CPU clock (*Device ›
+  Performance*, 160 MHz);
+* power the board from a 5 V supply with at least 1 A, not from a PC port or USB hub, with a short
+  cable; ESP32-CAM-MB: the USB cable is the supply;
+* add a capacitor (470–1000 µF, ≥ 6.3 V) between 5V and GND of the ESP32-CAM.
 
 ### Expert mode
 

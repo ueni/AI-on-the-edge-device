@@ -9,6 +9,9 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_rom_sys.h>
+#ifdef USE_WIFI
+#include <esp_wifi.h>
+#endif
 #include <sdkconfig.h>
 #ifdef CONFIG_PM_ENABLE
 #include <esp_pm.h>
@@ -629,6 +632,9 @@ void AiOnTheEdge::setup() {
   // The capture callback of esp32_camera runs the flash: on, capture_delay, picture, off
   if (this->esp32_camera_ != nullptr && this->flash_light_ != nullptr) {
     this->esp32_camera_->add_on_capture_callback([this](bool start) {
+      // LED and WiFi transmit bursts together are the current peak that trips the brownout detector
+      if (this->flash_brightness_ > 0)
+        this->limit_tx_power_(start);
       auto call = start && this->flash_brightness_ > 0 ? this->flash_light_->turn_on() : this->flash_light_->turn_off();
       if (start && this->flash_brightness_ > 0)
         call.set_brightness(this->flash_brightness_);
@@ -911,6 +917,28 @@ void AiOnTheEdge::resources_json_(JsonObject out) {
     stack["web_server"] = uxTaskGetStackHighWaterMark(httpd);
   out["uptime_s"] = millis_64() / 1000;
   out["reset_reason"] = this->reset_reason_;
+}
+
+void AiOnTheEdge::limit_tx_power_(bool limit) {
+#ifdef USE_WIFI
+  if (this->flash_tx_power_ <= 0)
+    return;
+  if (limit && !this->tx_power_lowered_) {
+    int8_t cur;
+    if (esp_wifi_get_max_tx_power(&cur) != ESP_OK)
+      return;  // WiFi not started
+    const int8_t low = (int8_t) (this->flash_tx_power_ * 4);  // unit 0.25 dBm
+    if (cur <= low)
+      return;
+    if (esp_wifi_set_max_tx_power(low) == ESP_OK) {
+      this->saved_tx_power_ = cur;
+      this->tx_power_lowered_ = true;
+    }
+  } else if (!limit && this->tx_power_lowered_) {
+    esp_wifi_set_max_tx_power(this->saved_tx_power_);
+    this->tx_power_lowered_ = false;
+  }
+#endif
 }
 
 // The CPU clock is switched with the power management (fixed: min = max, no light sleep); 0 = default

@@ -92,6 +92,9 @@ output:
     id: flash_output
     pin: GPIO4
     channel: 2
+    # High PWM frequency: the capacitors of the board smooth the LED current, the supply sees
+    # the average instead of full-current pulses (fewer brownouts)
+    frequency: 20kHz
 
 light:
   - platform: monochromatic
@@ -128,6 +131,8 @@ ai_on_the_edge:
   # switched on for the picture; brightness adjustable in the web interface (expert mode)
   flash_light: flash_light
   flash_brightness: 50%
+  # WiFi transmit power while the flash is on (against brownouts on weak supplies; 0dBm: off)
+  flash_tx_power: 8.5dBm
   update_interval: 5min
   # Models uploaded in the web interface (Device) replace the built-in ones below.
   # flash: "models" partition (see esp32: partitions), or sd_card: SD card slot (1-bit mode)

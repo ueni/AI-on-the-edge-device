@@ -201,6 +201,8 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   /// Light switched on while a picture is taken (brightness from the web interface)
   void set_flash_light(light::LightState *light) { this->flash_light_ = light; }
   void set_flash_brightness(float brightness) { this->flash_brightness_ = brightness; }
+  /// WiFi transmit power while the flash light is on (dBm, 0: unchanged), against brownouts
+  void set_flash_tx_power(float dbm) { this->flash_tx_power_ = dbm; }
 #endif
   void set_web_server(web_server_base::WebServerBase *base) { this->web_base_ = base; }
 #ifdef USE_WIFI
@@ -346,7 +348,11 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   // Pipeline state, shared with the processing task
   std::atomic<FlowState> state_{FlowState::IDLE};
   TaskHandle_t task_{nullptr};
-  TaskHandle_t loop_task_{nullptr};  ///< main loop, for the stack diagnostics
+  TaskHandle_t loop_task_{nullptr};
+  float flash_tx_power_{0};
+  int8_t saved_tx_power_{0};
+  bool tx_power_lowered_{false};
+  void limit_tx_power_(bool limit);  ///< main loop, for the stack diagnostics
   const char *reset_reason_{""};
   void log_resources_();
   // CPU clock from the web interface (0: the firmware default); PSRAM/flash clocks are fixed at build time
