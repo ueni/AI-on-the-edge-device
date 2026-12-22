@@ -375,6 +375,8 @@ async def to_code(config):
         wifi.request_wifi_scan_results_lock()
     # lwIP keeps only 1 NTP server by default (the further servers of sntp were dropped)
     esp32.add_idf_sdkconfig_option("CONFIG_LWIP_SNTP_MAX_SERVERS", 3)
+    # CPU clock switchable in the web interface (power management with a fixed frequency)
+    esp32.add_idf_sdkconfig_option("CONFIG_PM_ENABLE", True)
 
     cg.add(var.set_tensor_arena_size(config[CONF_TENSOR_ARENA_SIZE]))
     cg.add(var.set_image_timeout(config[CONF_IMAGE_TIMEOUT]))

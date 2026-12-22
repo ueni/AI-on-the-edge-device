@@ -7,6 +7,12 @@
 #include <cstring>
 
 #include <esp_heap_caps.h>
+#include <esp_system.h>
+#include <esp_rom_sys.h>
+#include <sdkconfig.h>
+#ifdef CONFIG_PM_ENABLE
+#include <esp_pm.h>
+#endif
 #include <img_converters.h>
 #include <nvs.h>
 #ifdef AIOTE_ESP32_CAMERA
@@ -41,6 +47,7 @@ struct SavedValue {
 } __attribute__((packed));
 
 static constexpr time_t VALID_EPOCH = 1600000000;
+static const char *reset_reason_name(esp_reset_reason_t r, bool *problem);
 static bool clock_valid() { return ::time(nullptr) > VALID_EPOCH; }
 
 static time_t now_seconds() {
@@ -573,6 +580,15 @@ MeterNumber *AiOnTheEdge::get_number(const std::string &name) {
 }
 
 void AiOnTheEdge::setup() {
+  this->loop_task_ = xTaskGetCurrentTaskHandle();
+  {
+    bool problem;
+    this->reset_reason_ = reset_reason_name(esp_reset_reason(), &problem);
+    if (problem)
+      ESP_LOGW(TAG, "Last restart: %s", this->reset_reason_);
+    else
+      ESP_LOGI(TAG, "Last restart: %s", this->reset_reason_);
+  }
   this->data_mutex_ = xSemaphoreCreateMutex();
 
   this->arena_ = (uint8_t *) heap_caps_aligned_alloc(16, this->arena_size_, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -593,6 +609,14 @@ void AiOnTheEdge::setup() {
   this->select_model_(0);
   this->select_model_(1);
   this->network_.setup();
+  {
+    std::vector<uint8_t> cpu;
+    if (nvs_read_blob("cpu", cpu) && cpu.size() == 2) {
+      std::string error;
+      if (!this->set_cpu_mhz_(cpu[0] | (cpu[1] << 8), &error))
+        ESP_LOGW(TAG, "CPU clock: %s", error.c_str());
+    }
+  }
 
   this->load_config_();
   this->load_marker_(0);
@@ -848,9 +872,106 @@ void AiOnTheEdge::loop() {
   }
 }
 
+static const char *reset_reason_name(esp_reset_reason_t r, bool *problem) {
+  *problem = true;
+  switch (r) {
+    case ESP_RST_BROWNOUT: return "brownout (supply voltage too low, e.g. flash LED, weak USB supply)";
+    case ESP_RST_PANIC: return "crash (exception or stack overflow, see the serial log)";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog";
+    case ESP_RST_WDT: return "watchdog";
+    default: break;
+  }
+  *problem = false;
+  switch (r) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_SW: return "restart";
+    case ESP_RST_EXT: return "reset pin";
+    case ESP_RST_DEEPSLEEP: return "deep sleep";
+    default: return "unknown";
+  }
+}
+
+// Free memory (now and lowest since boot) and the unused stack of the tasks that run our code:
+// shows leaks (falling minimum) and stacks that are about to overflow.
+void AiOnTheEdge::resources_json_(JsonObject out) {
+  out["internal_free"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  out["internal_min"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  out["internal_largest"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  out["psram_free"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  out["psram_min"] = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
+  out["psram_largest"] = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+  JsonObject stack = out["stack_left"].to<JsonObject>();  // bytes never used
+  if (this->task_ != nullptr)
+    stack["processing"] = uxTaskGetStackHighWaterMark(this->task_);
+  if (this->loop_task_ != nullptr)
+    stack["loop"] = uxTaskGetStackHighWaterMark(this->loop_task_);
+  TaskHandle_t httpd = xTaskGetHandle("httpd");
+  if (httpd != nullptr)
+    stack["web_server"] = uxTaskGetStackHighWaterMark(httpd);
+  out["uptime_s"] = millis_64() / 1000;
+  out["reset_reason"] = this->reset_reason_;
+}
+
+// The CPU clock is switched with the power management (fixed: min = max, no light sleep); 0 = default
+bool AiOnTheEdge::set_cpu_mhz_(uint16_t mhz, std::string *error) {
+  if (mhz != 0 && mhz != 80 && mhz != 160 && mhz != 240) {
+    *error = "cpu_mhz: 0 (default), 80, 160 or 240";
+    return false;
+  }
+#ifdef CONFIG_PM_ENABLE
+  const int target = mhz != 0 ? mhz : CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+  esp_pm_config_t cfg{};
+  cfg.max_freq_mhz = target;
+  cfg.min_freq_mhz = target;
+  cfg.light_sleep_enable = false;
+  const esp_err_t err = esp_pm_configure(&cfg);
+  if (err != ESP_OK) {
+    *error = std::string("esp_pm_configure: ") + esp_err_to_name(err);
+    return false;
+  }
+  this->cpu_mhz_ = mhz;
+  ESP_LOGI(TAG, "CPU clock %d MHz", target);
+  return true;
+#else
+  *error = "power management (CONFIG_PM_ENABLE) is not in the firmware";
+  return false;
+#endif
+}
+
+void AiOnTheEdge::performance_json_(JsonObject out) {
+  out["cpu_mhz"] = esp_rom_get_cpu_ticks_per_us();
+  out["cpu_setting"] = this->cpu_mhz_;
+  out["cpu_default"] = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+#ifdef CONFIG_PM_ENABLE
+  out["cpu_adjustable"] = true;
+#else
+  out["cpu_adjustable"] = false;
+#endif
+#ifdef CONFIG_SPIRAM_SPEED
+  out["psram_mhz"] = CONFIG_SPIRAM_SPEED;
+#endif
+#ifdef CONFIG_ESPTOOLPY_FLASHFREQ
+  out["flash_mhz"] = atoi(CONFIG_ESPTOOLPY_FLASHFREQ);
+#endif
+}
+
+void AiOnTheEdge::log_resources_() {
+  TaskHandle_t httpd = xTaskGetHandle("httpd");
+  ESP_LOGD(TAG, "Memory: internal %u kB free (min %u kB), PSRAM %u kB free (min %u kB); stack left: processing %u, loop %u, web server %d bytes",
+           (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned) (heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+           (unsigned) (heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
+           (unsigned) (this->task_ ? uxTaskGetStackHighWaterMark(this->task_) : 0),
+           (unsigned) (this->loop_task_ ? uxTaskGetStackHighWaterMark(this->loop_task_) : 0),
+           httpd ? (int) uxTaskGetStackHighWaterMark(httpd) : -1);
+}
+
 void AiOnTheEdge::finish_round_() {
   const bool ok = this->state_.load() == FlowState::DONE;
   this->rounds_++;
+  this->log_resources_();
   if (ok) {
     const time_t now = now_seconds();
     ModelType dtype = this->digit_model_ ? this->digit_model_->type() : ModelType::NONE;
@@ -1076,11 +1197,7 @@ void AiOnTheEdge::update_status_json_() {
   times["encode"] = this->times_.encode;
   times["digits"] = this->times_.digits;
   times["analogs"] = this->times_.analogs;
-  JsonObject heap = doc["heap"].to<JsonObject>();
-  heap["internal_free"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  heap["internal_largest"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-  heap["psram_free"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-  heap["psram_largest"] = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+  this->resources_json_(doc["heap"].to<JsonObject>());
   JsonObject cam = doc["camera"].to<JsonObject>();
   cam["settings"] = this->camera_settings_supported_();
   bool flash = false;
@@ -1339,6 +1456,7 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
     }
     this->network_.to_json(doc["network"].to<JsonObject>());
   }
+  this->performance_json_(doc["performance"].to<JsonObject>());
 #ifdef USE_WIFI
   if (this->wifi_setup_ != nullptr)
     doc["wifi"] = serialized(this->wifi_setup_->json());
@@ -1556,6 +1674,21 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
     }
     request->send(200, "application/json", "{\"ok\":true,\"restart\":true}");
 #endif
+  } else if (strcmp(route, "/performance") == 0) {
+    JsonDocument doc = json::parse_json(body.data(), body.size());
+    std::string error;
+    if (doc.isNull() || !doc["cpu_mhz"].is<int>()) {
+      request->send(400, "text/plain", "Expected {\"cpu_mhz\": 0|80|160|240}");
+      return;
+    }
+    const uint16_t mhz = doc["cpu_mhz"].as<int>();
+    if (!this->set_cpu_mhz_(mhz, &error)) {
+      request->send(400, "text/plain", error.c_str());
+      return;
+    }
+    const uint8_t blob[2] = {(uint8_t) (mhz & 0xff), (uint8_t) (mhz >> 8)};
+    this->store_blob_("cpu", blob, sizeof(blob));
+    request->send(200, "application/json", "{\"ok\":true}");
   } else if (strcmp(route, "/trigger") == 0) {
     Lock lock(this->data_mutex_);
     this->pending_trigger_ = true;

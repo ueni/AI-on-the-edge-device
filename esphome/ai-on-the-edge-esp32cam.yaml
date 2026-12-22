@@ -20,7 +20,12 @@ external_components:
 
 esp32:
   board: esp32cam
+  # Maximum clocks (default). The CPU clock can be lowered in the web interface (Device >
+  # Performance). PSRAM at 80 MHz needs the flash at 80 MHz too, otherwise ESP-IDF uses 40 MHz.
+  # Stable choice for boards that crash or show memory errors: flash_frequency: 40MHz and
+  # psram: speed: 40MHz (needs a firmware update; the first time with 80 MHz better over USB).
   cpu_frequency: 240MHz
+  flash_frequency: 80MHz
   # with a "models" partition for models uploaded in the web interface (first time: flash over USB)
   partitions: partitions-4mb-models.csv
   framework:

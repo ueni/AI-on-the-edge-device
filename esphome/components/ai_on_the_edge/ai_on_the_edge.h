@@ -346,6 +346,14 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   // Pipeline state, shared with the processing task
   std::atomic<FlowState> state_{FlowState::IDLE};
   TaskHandle_t task_{nullptr};
+  TaskHandle_t loop_task_{nullptr};  ///< main loop, for the stack diagnostics
+  const char *reset_reason_{""};
+  void log_resources_();
+  // CPU clock from the web interface (0: the firmware default); PSRAM/flash clocks are fixed at build time
+  uint16_t cpu_mhz_{0};
+  bool set_cpu_mhz_(uint16_t mhz, std::string *error);
+  void performance_json_(JsonObject out);
+  void resources_json_(JsonObject out);
   uint32_t request_time_{0};
   uint32_t start_time_{0};
   uint32_t duration_{0};

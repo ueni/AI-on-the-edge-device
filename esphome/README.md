@@ -221,6 +221,12 @@ placed in the frame the firmware uses.
   flash erased to start over.
 * **Time**: device time, synchronization state and up to three NTP servers (empty: the servers of
   the firmware).
+* **Performance**: CPU clock: maximum (240 MHz, default), 160 MHz (recommended when the device
+  is unstable, e.g. brownouts while the flash LED is on) or 80 MHz. It is switched at once and kept
+  after a restart. The PSRAM and flash clocks are shown; they are set when the firmware is built:
+  the example uses the maximum, 80 MHz for both (`esp32: flash_frequency`, `psram: speed`; PSRAM
+  at 80 MHz needs the flash at 80 MHz, otherwise ESP-IDF falls back to 40 MHz). The stable
+  choice is 40 MHz for both.
 
 ### Expert mode
 
@@ -238,8 +244,10 @@ The *Expert* switch (remembered in the browser) shows more:
 </table>
 
 * *Overview*: diagnostics with the duration of each step of the last reading, the alignment
-  (found marker positions), the models (type, input size, arena use) and free memory; results
-  with two decimals.
+  (found marker positions), the models (type, input size, arena use), free memory (now and lowest
+  since boot), the unused stack of the processing, main loop and web server tasks, the running
+  time and the reason of the last restart (brownout, crash, watchdog shown in red); results with
+  two decimals. The serial log shows the memory and stack values after every reading.
 * *Setup › Camera* (only with `esp32_camera`): flash brightness and wait time, brightness,
   contrast, saturation, effects, mirror/flip, exposure (AEC, AEC DSP, level, value), gain (AGC,
   value, ceiling), white balance and the sensor corrections (BPC, WPC, gamma, lens correction,
@@ -264,6 +272,7 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 | GET | `/aiote` | Web interface |
 | GET | `/aiote/status` | Status, last results, alignment, models, stage times, memory, camera, address (JSON) |
 | GET | `/aiote/device` | Model storage and slots, WiFi state and networks nearby, network settings and current address, time (JSON) |
+| POST | `/aiote/performance` | `{"cpu_mhz": 0}` (default), `80`, `160` or `240` |
 | POST | `/aiote/wifi` | `{"ssid", "password", "hidden", "min_auth": "wpa"/"wpa2"/"wpa3"}`; without `password` the stored one is kept (same network). Restarts the device |
 | POST | `/aiote/model/digit`, `/aiote/model/analog` | Upload a model: 64 byte header (`ModelHeader` in `model_store.h`) + `.tflite` |
 | POST | `/aiote/model/digit/delete`, `/aiote/model/analog/delete` | Remove the uploaded model |
