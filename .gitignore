@@ -1,6 +1,9 @@
 # Remove if certain files are committed on purpose
 .pio/
-.vscode/
+.vscode/*
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
 .code-workspace
 /sd-card/htm./.vscode/
 /code/build

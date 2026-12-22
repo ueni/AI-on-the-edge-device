@@ -3,490 +3,1053 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI-on-the-edge</title>
+<meta name="color-scheme" content="light dark">
+<title>Meter reader</title>
 <style>
-  :root { --bg:#f4f5f7; --card:#fff; --text:#1d2330; --muted:#667085; --line:#d0d5dd; --accent:#1570ef; --ok:#12b76a; --err:#d92d20; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
-  header { background:#101828; color:#fff; padding:10px 16px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
-  header h1 { font-size:17px; margin:0; font-weight:600; }
-  header .st { color:#d0d5dd; }
-  main { display:grid; grid-template-columns: minmax(0,1fr) 380px; gap:12px; padding:12px; }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
-  .card h2 { font-size:15px; margin:0 0 8px; }
-  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:4px 0; }
-  label { color:var(--muted); }
-  input[type=number] { width:80px; }
-  input, select, button, textarea { font:inherit; }
-  input, select, textarea { border:1px solid var(--line); border-radius:6px; padding:4px 6px; }
-  button { border:1px solid var(--line); background:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  button.active { background:#eff8ff; border-color:var(--accent); color:var(--accent); }
-  button:disabled { opacity:.5; cursor:default; }
-  #canvasWrap { position:relative; }
-  canvas#view { width:100%; height:auto; border:1px solid var(--line); border-radius:6px; cursor:crosshair; background:#222; }
-  table { border-collapse:collapse; width:100%; }
-  td, th { padding:2px 4px; border-bottom:1px solid #eef0f3; text-align:left; }
-  td input[type=number] { width:58px; }
-  .muted { color:var(--muted); }
-  .value { font-size:22px; font-weight:600; }
-  .err { color:var(--err); }
-  .ok { color:var(--ok); }
-  .grid2 { display:grid; grid-template-columns: auto 1fr; gap:4px 8px; align-items:center; }
-  .markers canvas { border:1px solid var(--line); image-rendering:pixelated; max-width:120px; }
-  #msg { min-height:20px; }
-  textarea { width:100%; height:140px; font-family:ui-monospace, monospace; font-size:12px; }
-  details summary { cursor:pointer; font-weight:600; }
+:root {
+  --bg:#f5f6f8; --surface:#fff; --surface2:#f0f2f5; --text:#111827; --muted:#6b7280; --line:#e5e7eb;
+  --accent:#2563eb; --accent-soft:#dbeafe; --ok:#16a34a; --ok-soft:#dcfce7; --warn:#d97706; --warn-soft:#fef3c7;
+  --err:#dc2626; --err-soft:#fee2e2; --radius:14px; --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.1);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#0b0f17; --surface:#141a24; --surface2:#1c2431; --text:#e5e7eb; --muted:#9ca3af; --line:#273142;
+    --accent:#60a5fa; --accent-soft:#1e3a5f; --ok:#4ade80; --ok-soft:#14532d; --warn:#fbbf24; --warn-soft:#4a3410;
+    --err:#f87171; --err-soft:#4c1d1d; --shadow:none; }
+}
+* { box-sizing:border-box; }
+html { -webkit-text-size-adjust:100%; }
+body { margin:0; font:15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+button, input, select, textarea { font:inherit; color:inherit; }
+[hidden] { display:none !important; }
+
+/* top bar */
+.top { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:12px; padding:10px 16px;
+  background:color-mix(in srgb, var(--surface) 85%, transparent); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
+.brand { font-weight:700; letter-spacing:-.01em; margin-right:4px; }
+.tabs { display:flex; gap:2px; background:var(--surface2); padding:3px; border-radius:10px; }
+.tabs button { border:0; background:transparent; padding:5px 14px; border-radius:8px; cursor:pointer; color:var(--muted); font-weight:500; }
+.tabs button[aria-selected=true] { background:var(--surface); color:var(--text); box-shadow:var(--shadow); }
+.spacer { flex:1; }
+.pill { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); white-space:nowrap; }
+.pill::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--ok); }
+.pill.busy::before { background:var(--accent); animation:pulse 1s infinite; }
+.pill.offline::before, .pill.failed::before { background:var(--err); }
+@keyframes pulse { 50% { opacity:.3; } }
+
+/* controls */
+.btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); padding:6px 12px;
+  border-radius:9px; cursor:pointer; font-weight:500; white-space:nowrap; }
+.btn:hover { background:var(--surface2); }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+.btn.primary:hover { filter:brightness(1.08); }
+.btn.ghost { border-color:transparent; background:transparent; }
+.btn.small { padding:3px 9px; font-size:13px; }
+.btn:disabled { opacity:.5; cursor:default; }
+input[type=number], input[type=text], select, textarea { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:5px 8px; }
+input[type=number] { width:90px; }
+input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+input[type=checkbox] { width:16px; height:16px; accent-color:var(--accent); }
+input[type=range] { accent-color:var(--accent); width:100%; }
+.seg { display:inline-flex; background:var(--surface2); padding:2px; border-radius:8px; }
+.seg button { border:0; background:transparent; padding:3px 10px; border-radius:6px; cursor:pointer; font-size:13px; color:var(--muted); }
+.seg button[aria-pressed=true] { background:var(--surface); color:var(--text); box-shadow:var(--shadow); }
+
+/* layout */
+main { max-width:1400px; margin:0 auto; padding:16px; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:16px; }
+.card h2 { font-size:15px; margin:0; }
+.card-head { display:flex; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+.muted { color:var(--muted); }
+.small { font-size:13px; }
+.stack > * + * { margin-top:12px; }
+.row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.field { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; border-bottom:1px solid var(--line); }
+.field:last-child { border-bottom:0; }
+.field > span:first-child { flex:1; }
+.field .hint { display:block; font-size:12.5px; color:var(--muted); }
+details > summary { cursor:pointer; color:var(--muted); font-size:13.5px; margin-top:8px; list-style:none; }
+details > summary::before { content:"▸ "; }
+details[open] > summary::before { content:"▾ "; }
+.badge { display:inline-block; font-size:12px; font-weight:600; padding:1px 8px; border-radius:999px; background:var(--surface2); color:var(--muted); }
+.badge.ok { background:var(--ok-soft); color:var(--ok); }
+.badge.warn { background:var(--warn-soft); color:var(--warn); }
+.badge.err { background:var(--err-soft); color:var(--err); }
+
+/* overview */
+.overview { display:grid; grid-template-columns:320px minmax(0, 1fr); gap:16px; align-items:start; }
+@media (max-width: 900px) { .overview { grid-template-columns:1fr; } }
+.meters { display:flex; flex-direction:column; gap:16px; }
+.meter .name { font-size:13px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+.meter .value { font-size:40px; font-weight:700; letter-spacing:-.02em; font-variant-numeric:tabular-nums; line-height:1.15; margin:4px 0; }
+.meter .facts { display:flex; gap:16px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+.meter .facts b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
+.meter .msg { margin-top:8px; font-size:13.5px; }
+.canvas-box { position:relative; background:#000; border-radius:10px; overflow:hidden; display:flex; justify-content:center; min-height:200px; }
+/* fit into the window: dragging on a picture taller than the window would scroll the page */
+.canvas-box canvas { display:block; max-width:100%; max-height:calc(100vh - 190px); width:auto; height:auto; touch-action:none; }
+.canvas-box canvas:focus { outline:none; }
+.canvas-box canvas:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.canvas-box .empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#9ca3af; font-size:14px; text-align:center; padding:20px; }
+
+/* setup */
+.steps { display:flex; gap:6px; margin:0 0 16px; padding:0; list-style:none; overflow-x:auto; }
+.steps button { display:flex; align-items:center; gap:8px; border:1px solid var(--line); background:var(--surface); border-radius:999px;
+  padding:5px 14px 5px 6px; cursor:pointer; white-space:nowrap; font-weight:500; }
+.steps .n { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--surface2); font-size:12px; font-weight:700; color:var(--muted); }
+.steps .done .n { background:var(--ok-soft); color:var(--ok); }
+.steps button[aria-current=step] { border-color:var(--accent); background:var(--accent-soft); }
+.steps button[aria-current=step] .n { background:var(--accent); color:#fff; }
+.setup { display:grid; grid-template-columns:minmax(0, 1fr) 380px; gap:16px; align-items:start; }
+@media (max-width: 1000px) { .setup { grid-template-columns:1fr; } }
+.editor-hint { margin-top:10px; font-size:13px; color:var(--muted); }
+kbd { font:12px ui-monospace, monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 4px; background:var(--surface2); }
+.list { display:flex; flex-direction:column; gap:6px; }
+.item { display:flex; align-items:center; gap:10px; padding:6px 8px; border:1px solid var(--line); border-radius:10px; cursor:pointer; }
+.item.sel { border-color:var(--accent); background:var(--accent-soft); }
+.item canvas { height:44px; width:auto; border-radius:4px; background:#000; image-rendering:auto; flex:none; }
+.item .grow { flex:1; min-width:0; }
+.item .res { font-weight:700; font-variant-numeric:tabular-nums; font-size:17px; min-width:36px; text-align:right; }
+.slot { display:flex; gap:12px; align-items:center; padding:10px; border:1px solid var(--line); border-radius:12px; cursor:pointer; }
+.slot.sel { border-color:var(--accent); background:var(--accent-soft); }
+.slot .thumb { width:72px; height:72px; display:grid; place-items:center; background:var(--surface2); border-radius:8px; overflow:hidden; flex:none; }
+.slot .thumb canvas { max-width:72px; max-height:72px; image-rendering:pixelated; }
+textarea { width:100%; height:220px; font:12px/1.4 ui-monospace, monospace; }
+.dropzone { border:1.5px dashed var(--line); border-radius:12px; padding:14px; text-align:center; color:var(--muted); font-size:13.5px; }
+.dropzone.over { border-color:var(--accent); background:var(--accent-soft); }
+
+/* expert mode */
+.switch { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); cursor:pointer; user-select:none; }
+.switch input { appearance:none; width:32px; height:18px; border-radius:999px; background:var(--line); position:relative; cursor:pointer; transition:background .15s; margin:0; }
+.switch input::after { content:""; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%; background:#fff; transition:left .15s; }
+.switch input:checked { background:var(--accent); }
+.switch input:checked::after { left:16px; }
+.group { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:16px 0 2px; }
+.ctl { display:flex; align-items:center; gap:6px; }
+.ctl input[type=range] { width:120px; }
+.ctl output { min-width:34px; text-align:right; font-variant-numeric:tabular-nums; font-size:13px; }
+.custom { font-size:11px; color:var(--accent); cursor:pointer; border:0; background:none; padding:0 2px; }
+.kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:13px; }
+.kv dt { color:var(--muted); }
+.kv dd { margin:0; font-variant-numeric:tabular-nums; }
+.bar { display:flex; height:10px; border-radius:5px; overflow:hidden; background:var(--surface2); margin:6px 0 4px; }
+.bar span { display:block; height:100%; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12px; color:var(--muted); }
+.legend i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; }
+.mini { width:100%; min-width:0; padding:2px 4px; font-size:12.5px; }
+.xywh { display:grid; grid-template-columns:repeat(4, minmax(40px, 1fr)); gap:3px; margin-top:2px; }
+.vals { font:12px ui-monospace, monospace; color:var(--muted); word-break:break-all; }
+.model-in { image-rendering:pixelated; height:44px; }
+
+/* save bar, toast */
+.savebar { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); z-index:20; display:flex; align-items:center; gap:10px;
+  background:var(--text); color:var(--bg); padding:8px 8px 8px 16px; border-radius:14px; box-shadow:0 10px 30px rgba(0,0,0,.25); }
+.savebar .btn { border-color:transparent; }
+.savebar .btn.ghost { color:var(--bg); }
+.savebar .btn.ghost:hover { background:rgba(127,127,127,.25); }
+.toast { position:fixed; right:16px; bottom:16px; z-index:30; max-width:420px; padding:10px 14px; border-radius:10px;
+  background:var(--surface); border:1px solid var(--line); box-shadow:0 10px 30px rgba(0,0,0,.18); font-size:14px; }
+.toast.err { border-color:var(--err); color:var(--err); }
+body.has-savebar main { padding-bottom:80px; }
+
+/* device page */
+.device { display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:16px; align-items:start; }
+.device input[type=text] { width:170px; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.device input.bad { border-color:var(--err); }
+.device select { max-width:240px; }
+.device .kv > span:nth-child(odd) { color:var(--muted); }
+.device .kv > span:nth-child(even) { word-break:break-all; }
+hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
+.progress { height:6px; border-radius:3px; background:var(--surface2); overflow:hidden; }
+.progress > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
+.msg { font-size:13.5px; padding:8px 10px; border-radius:8px; background:var(--surface2); }
+.msg.err { background:var(--err-soft); color:var(--err); }
+.msg.warn { background:var(--warn-soft); color:var(--warn); }
 </style>
 </head>
 <body>
-<header>
-  <h1>AI-on-the-edge (ESPHome)</h1>
-  <span class="st">Status: <b id="status">-</b></span>
-  <span class="st" id="rounds"></span>
-  <button id="btnTake" class="primary">Take picture &amp; read</button>
-  <label style="color:#d0d5dd"><input type="checkbox" id="autoRefresh" checked> auto refresh</label>
+<header class="top">
+  <span class="brand">Meter reader</span>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-page="overview" aria-selected="true">Overview</button>
+    <button role="tab" data-page="setup" aria-selected="false">Setup</button>
+    <button role="tab" data-page="device" aria-selected="false">Device</button>
+  </nav>
+  <span class="spacer"></span>
+  <label class="switch" title="Camera settings, diagnostics and all options"><input type="checkbox" id="expert"> Expert</label>
+  <span class="pill" id="pill">connecting…</span>
+  <button class="btn primary" id="btnRead" title="Take a picture and read the meter (uses the saved settings)">Read now</button>
 </header>
+
 <main>
-<section>
-  <div class="card">
-    <div class="row">
-      <b>Draw:</b>
-      <button data-mode="select" class="mode active">Select / move</button>
-      <button data-mode="marker0" class="mode">Marker 1</button>
-      <button data-mode="marker1" class="mode">Marker 2</button>
-      <button data-mode="digit" class="mode">Digit ROI</button>
-      <button data-mode="analog" class="mode">Analog ROI</button>
-      <span class="muted">for meter</span> <select id="meterSel"></select>
-      <label><input type="checkbox" id="showRaw"> show raw camera image</label>
+  <!-- ======================= Overview ======================= -->
+  <section id="page-overview" class="overview">
+    <div class="meters"><div class="meters" id="meterCards"></div><div class="card" id="diag" hidden></div></div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Last picture</h2>
+        <div class="seg" id="ovSeg"><button aria-pressed="true" data-v="aligned">Aligned</button><button aria-pressed="false" data-v="raw">Camera</button></div>
+        <span class="spacer"></span>
+        <span class="muted small" id="ovMeta"></span>
+      </div>
+      <div class="canvas-box"><canvas id="ovCanvas" width="640" height="480"></canvas><div class="empty" id="ovEmpty">No picture yet. Press Read now.</div></div>
     </div>
-    <div id="canvasWrap"><canvas id="view" width="640" height="480"></canvas></div>
-    <div class="row muted" id="hint">Drag on the image to draw. Changes of ROIs and settings are applied with "Save configuration".</div>
-  </div>
-  <div class="card">
-    <h2>Regions of interest <span class="muted" id="roiMeter"></span></h2>
-    <table id="roiTable"><thead><tr><th>#</th><th>type</th><th>x</th><th>y</th><th>w</th><th>h</th><th>ccw</th><th>result</th><th></th></tr></thead><tbody></tbody></table>
-    <div class="row"><button id="btnEqualize">Make digit sizes equal to first</button></div>
-  </div>
-</section>
-<aside>
-  <div class="card">
-    <h2>Meters</h2>
-    <div id="meters"></div>
-  </div>
-  <div class="card">
-    <h2>Image &amp; alignment</h2>
-    <div class="grid2">
-      <label>Rotation (°)</label><input type="number" step="0.1" id="rotation">
-      <label>Flip image size (90°)</label><input type="checkbox" id="flip">
-      <label>Antialiasing</label><input type="checkbox" id="antialiasing">
-      <label>Algorithm</label><select id="algo"><option value="default">default</option><option value="high_accuracy">high accuracy</option><option value="fast">fast</option><option value="off">off</option></select>
-      <label>Search field x / y</label><span><input type="number" id="searchX"> <input type="number" id="searchY"></span>
+  </section>
+
+  <!-- ======================= Setup ======================= -->
+  <section id="page-setup" hidden>
+    <ol class="steps" id="steps"></ol>
+    <div class="setup">
+      <div class="card">
+        <div class="canvas-box"><canvas id="edCanvas" width="640" height="480" tabindex="0"></canvas><div class="empty" id="edEmpty">No picture yet. Press Read now to take one.</div></div>
+        <div class="editor-hint" id="edHint"></div>
+      </div>
+      <div class="card stack" id="panel"></div>
     </div>
-    <div class="row markers" id="markerView"></div>
-    <div class="muted" id="alignInfo"></div>
-    <details><summary>Upload marker image (e.g. ref0.jpg)</summary>
-      <div class="row">Marker <select id="upIdx"><option value="0">1</option><option value="1">2</option></select>
-        x <input type="number" id="upX" value="0"> y <input type="number" id="upY" value="0"></div>
-      <div class="row"><input type="file" id="upFile" accept="image/*"> <button id="btnUpload">Upload</button></div>
-    </details>
-  </div>
-  <div class="card">
-    <h2>Post-processing <span class="muted" id="ppMeter"></span></h2>
-    <div class="grid2" id="pp"></div>
-    <div class="grid2" style="margin-top:6px">
-      <label>Max age of previous value at startup (min)</label><input type="number" id="maxAge">
+  </section>
+
+  <!-- ======================= Device ======================= -->
+  <section id="page-device" hidden>
+    <div class="device">
+      <div class="card stack" id="devModels"></div>
+      <div class="card stack" id="devNetwork"></div>
     </div>
-  </div>
-  <div class="card">
-    <div class="row"><button class="primary" id="btnSave">Save configuration</button><button id="btnReload">Discard changes</button></div>
-    <div id="msg"></div>
-    <details><summary>Import config.ini of the original firmware</summary>
-      <p class="muted">Takes rotation, alignment settings, ROIs and post-processing. Upload the marker images (ref0.jpg / ref1.jpg) afterwards, their positions are filled in above.</p>
-      <textarea id="iniText" placeholder="[Alignment]&#10;InitialRotate = 0.0&#10;..."></textarea>
-      <div class="row"><button id="btnImport">Import</button></div>
-    </details>
-    <details><summary>Configuration JSON</summary><textarea id="jsonText"></textarea>
-      <div class="row"><button id="btnJson">Apply JSON</button></div></details>
-  </div>
-</aside>
+  </section>
 </main>
+
+<div class="savebar" id="savebar" hidden>
+  <span id="saveText">Unsaved changes</span>
+  <button class="btn ghost small" id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
+  <button class="btn ghost small" id="btnDiscard">Discard</button>
+  <button class="btn primary small" id="btnSave">Save &amp; read</button>
+</div>
+<div class="toast" id="toast" hidden></div>
+<input type="file" id="filePick" hidden>
+
 <script>
 "use strict";
+// Talks to the firmware only through the small JSON/binary API under /aiote; everything else
+// (rotation preview, marker cutting and checks, ROI previews, config.ini import, backup) runs here.
 const $ = (id) => document.getElementById(id);
 const PREFIX = location.pathname.replace(/\/+$/, "").replace(/\/index\.html$/, "") || "/aiote";
-let cfg = null;          // configuration being edited
-let status = null;       // last status
-let dirty = false;
-let mode = "select";
-let meterIdx = 0;
-let selected = null;     // {kind: "digits"|"analogs", i}
-let img = new Image();
-let imgLoaded = false;
-let drag = null;
-let lastRounds = -1;
-let markerCache = [null, null];
-let importedRefs = [null, null];  // marker positions from an imported config.ini
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) e.append(c instanceof Node ? c : String(c));
+  return e;
+};
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const fmt = (v, d = 1) => (v < 0 ? "N" : v.toFixed(d));
 
-const PP_FIELDS = [
-  ["decimal_shift", "Decimal shift", "int", 0],
-  ["analog_to_digit_transition_start", "Analog to digit transition start", "float", 9.2],
-  ["continuous_last_digit", "Last digit rolls continuously with first pointer", "bool", false],
-  ["change_rate_threshold", "Change rate threshold", "int", 2],
-  ["use_previous_value", "Use previous value", "bool", true],
-  ["allow_negative_rates", "Allow negative rates", "bool", false],
-  ["use_max_rate", "Check max. rate", "bool", false],
-  ["max_rate", "Max. rate", "float", 0.1],
-  ["max_rate_type", "Max. rate type", ["absolute", "rate"], "absolute"],
-  ["extended_resolution", "Extended resolution", "bool", false],
-  ["ignore_leading_nan", "Ignore leading N", "bool", false],
-  ["check_digit_increase_consistency", "Check digit increase consistency", "bool", false],
+// ---------------------------------------------------------------- state
+const S = {
+  page: "overview", step: "picture", meter: 0, sel: null,   // sel: {kind:"digits"|"analogs"|"marker", i}
+  cfg: null, saved: null, markers: [null, null],            // marker: {x,y,w,h,rgb:Uint8Array,changed}
+  status: null, rounds: -1, lastSeen: 0, dirty: false, history: [],
+  raw: null, aligned: null, ovView: "aligned", grid: true, markerSlot: 0, markersStale: false,
+  expert: localStorage.getItem("aiote.expert") === "1",
+  ref: document.createElement("canvas"), refData: null, refGray: null,
+};
+
+const PP = [
+  // key, label, help, type, default, advanced
+  ["decimal_shift", "Decimal point shift", "Moves the decimal point; −1 divides by 10", "int", 0],
+  ["use_previous_value", "Fill in unreadable digits", "Uses the previous value for digits read as N", "bool", true],
+  ["allow_negative_rates", "Value may decrease", "Otherwise a smaller value is rejected", "bool", false],
+  ["max_rate", "Reject jumps larger than", "", "maxrate", 0.1],
+  ["extended_resolution", "Extra decimal from last dial", "Adds the fraction of the last pointer", "bool", false],
+  ["analog_to_digit_transition_start", "Digit rolls over at dial position", "Where the last digit starts to change (e.g. 9.2)", "float", 9.2, true],
+  ["continuous_last_digit", "Last digit turns continuously", "The digit moves together with the first dial", "bool", false, true],
+  ["change_rate_threshold", "Digit change threshold", "Tolerance when comparing digits (1–9)", "int", 2, true],
+  ["ignore_leading_nan", "Ignore unreadable leading digits", "", "bool", false, true],
+  ["check_digit_increase_consistency", "Check that digits only count up", "", "bool", false, true],
 ];
+const ALL_STEPS = [
+  ["picture", "Picture"], ["camera", "Camera", true], ["markers", "Markers"], ["digits", "Digits"], ["dials", "Dials"],
+  ["reading", "Reading"], ["backup", "Backup"],
+];
+const steps = () => ALL_STEPS.filter((st) => !st[2] || S.expert);   // [2]: expert mode only
+const fmtX = (v) => (v < 0 ? "N" : v.toFixed(S.expert ? 2 : 1));
 
-function msg(text, ok = true) { const m = $("msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
-function setDirty(d = true) { dirty = d; $("btnSave").textContent = d ? "Save configuration *" : "Save configuration"; }
-function meter() { return cfg.numbers[meterIdx]; }
-
-async function api(path, opts) {
+// ---------------------------------------------------------------- API
+async function api(path, opts = {}) {
+  if (opts.json !== undefined) { opts.method = "POST"; opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(opts.json); }
   const r = await fetch(PREFIX + path, opts);
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
   return r;
 }
+function toast(text, err = false) {
+  const t = $("toast"); t.textContent = text; t.className = "toast" + (err ? " err" : ""); t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), err ? 7000 : 3500);
+}
+function loadImg(url) {
+  return new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = url; });
+}
 
-function normalizeConfig(c, names) {
-  c.rotation = c.rotation || 0;
+// ---------------------------------------------------------------- config draft
+function normalize(c, names) {
+  c.rotation = +c.rotation || 0;
+  c.flip = !!c.flip; c.antialiasing = !!c.antialiasing;
   c.alignment = Object.assign({ algorithm: "default", search_x: 20, search_y: 20 }, c.alignment || {});
+  if (c.camera && (typeof c.camera !== "object" || !Object.keys(c.camera).length)) delete c.camera;
   if (c.previous_value_max_age === undefined) c.previous_value_max_age = 720;
-  c.numbers = c.numbers || [];
-  // one entry per meter declared in YAML, in that order
+  const list = c.numbers || [];
   c.numbers = names.map((n) => {
-    const e = c.numbers.find((x) => x.name === n) || { name: n };
+    const e = list.find((x) => x.name === n) || { name: n };
     e.digits = e.digits || []; e.analogs = e.analogs || [];
-    for (const [k, , , def] of PP_FIELDS) if (e[k] === undefined) e[k] = def;
+    for (const [k, , , , def] of PP) if (e[k] === undefined) e[k] = def;
+    if (e.use_max_rate === undefined) e.use_max_rate = false;
+    if (e.max_rate_type === undefined) e.max_rate_type = "absolute";
     return e;
   });
   return c;
 }
+const meter = () => S.cfg.numbers[S.meter];
+/** Result of the last reading for a box: only if the box is unchanged since saving (results are per saved box). */
+function resultFor(mi, kind, r) {
+  const st = S.status && S.status.numbers[mi], saved = S.savedCfg && S.savedCfg.numbers[mi];
+  if (!st || !saved || !st[kind]) return "";
+  const i = saved[kind].findIndex((o) => o.x === r.x && o.y === r.y && o.w === r.w && o.h === r.h);
+  return i >= 0 && st[kind][i] !== undefined ? fmtX(st[kind][i]) : "";
+}
+const snapshot = () => ({ cfg: structuredClone(S.cfg), markers: S.markers.map((m) => m && { ...m }), stale: S.markersStale });
 
-async function loadConfig() {
-  status = await (await api("/status")).json();
-  const names = status.numbers.map((n) => n.name);
-  cfg = normalizeConfig(await (await api("/config")).json(), names);
-  setDirty(false);
-  fillForm();
-  renderStatus();
+/** Every change goes through edit(): undo history + dirty flag + re-render. */
+function edit(fn, { render = true, snap = true } = {}) {
+  if (snap) { S.history.push(snapshot()); if (S.history.length > 50) S.history.shift(); }
+  fn();
+  setDirty(true);
+  if (render) renderAll();
+}
+function undo() {
+  const s = S.history.pop(); if (!s) return;
+  S.cfg = s.cfg; S.markers = s.markers; S.markersStale = s.stale; S.sel = null;
+  setDirty(S.history.length > 0); renderReference(); renderAll();
+}
+function setDirty(d) {
+  S.dirty = d;
+  $("savebar").hidden = !d; document.body.classList.toggle("has-savebar", d);
+  $("btnUndo").disabled = !S.history.length;
 }
 
-function fillForm() {
-  const sel = $("meterSel");
-  sel.innerHTML = "";
-  cfg.numbers.forEach((n, i) => { const o = document.createElement("option"); o.value = i; o.textContent = n.name; sel.appendChild(o); });
-  if (meterIdx >= cfg.numbers.length) meterIdx = 0;
-  sel.value = meterIdx;
-  $("rotation").value = cfg.rotation;
-  $("flip").checked = !!cfg.flip;
-  $("antialiasing").checked = !!cfg.antialiasing;
-  $("algo").value = cfg.alignment.algorithm;
-  $("searchX").value = cfg.alignment.search_x;
-  $("searchY").value = cfg.alignment.search_y;
-  $("maxAge").value = cfg.previous_value_max_age;
-  fillPP();
-  renderRois();
-  $("jsonText").value = JSON.stringify(cfg, null, 1);
-}
-
-function fillPP() {
-  const pp = $("pp"), m = meter();
-  $("ppMeter").textContent = m ? "(" + m.name + ")" : "";
-  pp.innerHTML = "";
-  if (!m) return;
-  for (const [k, label, type] of PP_FIELDS) {
-    const l = document.createElement("label"); l.textContent = label; pp.appendChild(l);
-    let inp;
-    if (Array.isArray(type)) {
-      inp = document.createElement("select");
-      type.forEach((t) => { const o = document.createElement("option"); o.value = o.textContent = t; inp.appendChild(o); });
-      inp.value = m[k];
-      inp.onchange = () => { m[k] = inp.value; setDirty(); };
-    } else if (type === "bool") {
-      inp = document.createElement("input"); inp.type = "checkbox"; inp.checked = !!m[k];
-      inp.onchange = () => { m[k] = inp.checked; setDirty(); };
-    } else {
-      inp = document.createElement("input"); inp.type = "number"; inp.step = type === "int" ? "1" : "any"; inp.value = m[k];
-      inp.onchange = () => { m[k] = type === "int" ? parseInt(inp.value) || 0 : parseFloat(inp.value) || 0; setDirty(); };
-    }
-    pp.appendChild(inp);
-  }
-}
-
-function renderStatus() {
-  if (!status) return;
-  $("status").textContent = status.status + (status.error ? " (" + status.error + ")" : "");
-  $("rounds").textContent = "readings: " + status.rounds + (status.duration_ms ? ", last took " + (status.duration_ms / 1000).toFixed(1) + " s" : "");
-  const box = $("meters"); box.innerHTML = "";
-  status.numbers.forEach((n) => {
-    const d = document.createElement("div"); d.className = "card"; d.style.marginBottom = "6px";
-    const errCls = n.error && n.error !== "no error" ? "err" : "ok";
-    d.innerHTML = `<div class="row"><b>${esc(n.name)}</b> <span class="value">${esc(n.value || "–")}</span></div>
-      <div class="muted">raw: ${esc(n.raw || "–")} · previous: ${n.previous_value !== undefined ? n.previous_value : "–"}${n.rate !== undefined ? " · rate: " + n.rate.toFixed(4) + "/min" : ""}</div>
-      <div class="${errCls}">${esc(n.error || "")}</div>
-      <div class="row"><input type="number" step="any" placeholder="previous value"><button>Set previous value</button></div>`;
-    const inp = d.querySelector("input");
-    d.querySelector("button").onclick = async () => {
-      const v = parseFloat(inp.value);
-      if (isNaN(v)) return msg("Enter a number", false);
-      try { await api("/previous_value", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ number: n.name, value: v }) }); msg("Previous value of " + n.name + " set"); }
-      catch (e) { msg(e.message, false); }
-    };
-    box.appendChild(d);
-  });
-  const a = status.alignment;
-  $("alignInfo").textContent = `Last alignment: dx ${a.dx}, dy ${a.dy}, angle ${a.angle.toFixed(2)}° · models: ` +
-    Object.entries(status.models).map(([k, m]) => `${k} ${m.type} ${m.input_width}x${m.input_height}`).join(", ");
-  $("btnTake").disabled = status.busy;
-  renderMarkers();
-  renderRois();
-  draw();
-}
-
-function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
-
-async function renderMarkers() {
-  const box = $("markerView"); box.innerHTML = "";
+async function loadFromDevice() {
+  S.status = await (await api("/status")).json();
+  const names = S.status.numbers.map((n) => n.name);
+  S.cfg = normalize(await (await api("/config")).json(), names);
+  S.savedCfg = structuredClone(S.cfg);
+  S.markers = [null, null];
   for (let i = 0; i < 2; i++) {
-    const m = status.markers[i];
-    const wrap = document.createElement("div");
-    wrap.innerHTML = `<div class="muted">Marker ${i + 1}${m ? ` at ${m.x},${m.y} (${m.w}x${m.h})` : ": not set"}</div>`;
-    if (m) {
-      const key = `${m.x},${m.y},${m.w},${m.h},${status.rounds}`;
-      if (!markerCache[i] || markerCache[i].key !== key) {
-        try {
-          const buf = new Uint8Array(await (await api("/marker" + i)).arrayBuffer());
-          markerCache[i] = { key, canvas: rgbToCanvas(buf.subarray(8), m.w, m.h) };
-        } catch (e) { markerCache[i] = null; }
-      }
-      if (markerCache[i]) wrap.appendChild(markerCache[i].canvas);
-    }
-    box.appendChild(wrap);
+    const m = S.status.markers[i]; if (!m) continue;
+    try {
+      const buf = new Uint8Array(await (await api("/marker" + i)).arrayBuffer());
+      const dv = new DataView(buf.buffer);
+      S.markers[i] = { x: dv.getUint16(0, true), y: dv.getUint16(2, true), w: dv.getUint16(4, true), h: dv.getUint16(6, true), rgb: buf.slice(8), changed: false };
+    } catch (e) { /* ignore */ }
   }
+  S.history = []; S.sel = null; S.markersStale = false;
+  if (S.meter >= S.cfg.numbers.length) S.meter = 0;
+  setDirty(false);
 }
 
-function rgbToCanvas(rgb, w, h) {
-  const c = document.createElement("canvas"); c.width = w; c.height = h;
-  const ctx = c.getContext("2d"), id = ctx.createImageData(w, h);
-  for (let i = 0, j = 0; i < w * h; i++) { id.data[j++] = rgb[3 * i]; id.data[j++] = rgb[3 * i + 1]; id.data[j++] = rgb[3 * i + 2]; id.data[j++] = 255; }
+async function save() {
+  const btn = $("btnSave"); btn.disabled = true;
+  try {
+    for (let i = 0; i < 2; i++) {
+      const m = S.markers[i]; if (!m || !m.changed) continue;
+      const buf = new Uint8Array(8 + m.rgb.length), dv = new DataView(buf.buffer);
+      dv.setUint16(0, m.x, true); dv.setUint16(2, m.y, true); dv.setUint16(4, m.w, true); dv.setUint16(6, m.h, true);
+      buf.set(m.rgb, 8);
+      await api("/marker" + i, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf });
+      m.changed = false;
+    }
+    await api("/config", { json: S.cfg });
+    await api("/trigger", { json: {} });
+    S.savedCfg = structuredClone(S.cfg); S.history = []; S.markersStale = false; setDirty(false);
+    renderReference(); renderAll();
+    toast("Saved. Reading the meter with the new settings…");
+    poll();
+  } catch (e) { toast("Saving failed: " + e.message, true); }
+  btn.disabled = false;
+}
+
+// ---------------------------------------------------------------- images
+/** Picture to draw on. Boxes and markers live in the aligned frame of the firmware, so this is the
+ *  aligned picture of the last reading; while the rotation differs from the saved one it is a preview:
+ *  the camera picture rotated here exactly like the firmware does (the markers must be cut again). */
+const geometryChanged = () => !!S.savedCfg && ["rotation", "flip", "antialiasing"].some((k) => S.cfg[k] !== S.savedCfg[k]);
+function renderReference() {
+  const c = S.ref, preview = geometryChanged() || !S.aligned, im = preview ? S.raw : S.aligned;
+  S.refIsPreview = preview;
+  if (!im || !S.cfg) { S.refData = null; return; }
+  const W = im.naturalWidth, H = im.naturalHeight, flip = preview && S.cfg.flip;
+  c.width = flip ? H : W; c.height = flip ? W : H;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, c.width, c.height);
+  if (!preview) { ctx.drawImage(im, 0, 0); finishReference(ctx); return; }
+  ctx.save();
+  ctx.imageSmoothingEnabled = S.cfg.antialiasing || S.cfg.rotation % 90 !== 0;
+  ctx.translate(c.width / 2, c.height / 2); ctx.rotate(S.cfg.rotation * Math.PI / 180); ctx.drawImage(im, -W / 2, -H / 2);
+  ctx.restore();
+  finishReference(ctx);
+}
+function finishReference(ctx) {
+  const c = S.ref;
+  S.refData = ctx.getImageData(0, 0, c.width, c.height);
+  const d = S.refData.data, g = new Uint8Array(c.width * c.height);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
+  S.refGray = g;
+}
+function cropRgb(r) {
+  const { width: W, height: H, data } = S.refData, out = new Uint8Array(r.w * r.h * 3);
+  for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
+    const sx = clamp(r.x + x, 0, W - 1), sy = clamp(r.y + y, 0, H - 1), s = 4 * (sy * W + sx), o = 3 * (y * r.w + x);
+    out[o] = data[s]; out[o + 1] = data[s + 1]; out[o + 2] = data[s + 2];
+  }
+  return out;
+}
+function rgbCanvas(rgb, w, ht) {
+  const c = document.createElement("canvas"); c.width = w; c.height = ht;
+  const ctx = c.getContext("2d"), id = ctx.createImageData(w, ht);
+  for (let i = 0; i < w * ht; i++) { id.data[4 * i] = rgb[3 * i]; id.data[4 * i + 1] = rgb[3 * i + 1]; id.data[4 * i + 2] = rgb[3 * i + 2]; id.data[4 * i + 3] = 255; }
   ctx.putImageData(id, 0, 0);
   return c;
 }
-
-function renderRois() {
-  if (!cfg) return;
-  const m = meter(), tb = $("roiTable").querySelector("tbody");
-  $("roiMeter").textContent = m ? "(" + m.name + ")" : "";
-  tb.innerHTML = "";
-  if (!m) return;
-  const st = status && status.numbers[meterIdx];
-  for (const kind of ["digits", "analogs"]) {
-    m[kind].forEach((r, i) => {
-      const tr = document.createElement("tr");
-      const isSel = selected && selected.kind === kind && selected.i === i;
-      if (isSel) tr.style.background = "#eff8ff";
-      const res = st && st[kind] && st[kind][i] !== undefined ? (st[kind][i] < 0 ? "N" : st[kind][i].toFixed(1)) : "";
-      tr.innerHTML = `<td>${i + 1}</td><td>${kind === "digits" ? "digit" : "analog"}</td>` +
-        ["x", "y", "w", "h"].map((k) => `<td><input type="number" data-k="${k}" value="${r[k]}"></td>`).join("") +
-        `<td>${kind === "analogs" ? `<input type="checkbox" data-k="ccw" ${r.ccw ? "checked" : ""}>` : ""}</td><td>${res}</td>` +
-        `<td><button data-a="up">↑</button><button data-a="del">✕</button></td>`;
-      tr.querySelectorAll("input").forEach((inp) => inp.onchange = () => {
-        const k = inp.dataset.k; r[k] = k === "ccw" ? inp.checked : Math.max(k === "w" || k === "h" ? 1 : 0, parseInt(inp.value) || 0); setDirty(); draw();
-      });
-      tr.onclick = (e) => { if (e.target.tagName !== "INPUT" && e.target.tagName !== "BUTTON") { selected = { kind, i }; renderRois(); draw(); } };
-      tr.querySelector('[data-a="del"]').onclick = () => { m[kind].splice(i, 1); selected = null; setDirty(); renderRois(); draw(); };
-      tr.querySelector('[data-a="up"]').onclick = () => { if (i > 0) { const t = m[kind][i - 1]; m[kind][i - 1] = r; m[kind][i] = t; setDirty(); renderRois(); draw(); } };
-      tb.appendChild(tr);
-    });
-  }
+function thumb(r) {
+  const c = document.createElement("canvas"); c.width = r.w; c.height = r.h;
+  if (S.refData) c.getContext("2d").drawImage(S.ref, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+  return c;
 }
 
-function draw() {
-  const c = $("view"), ctx = c.getContext("2d");
-  if (imgLoaded) {
-    if (c.width !== img.naturalWidth || c.height !== img.naturalHeight) { c.width = img.naturalWidth; c.height = img.naturalHeight; }
-    ctx.drawImage(img, 0, 0);
-  } else { ctx.fillStyle = "#333"; ctx.fillRect(0, 0, c.width, c.height); ctx.fillStyle = "#ccc"; ctx.font = "16px sans-serif"; ctx.fillText("No image yet - take a picture", 20, 30); }
-  if (!cfg || $("showRaw").checked) return;
-  const lw = Math.max(1, Math.round(c.width / 400));
-  ctx.lineWidth = lw; ctx.font = `${10 * lw}px sans-serif`;
-  // markers
-  if (status) status.markers.forEach((mk, i) => {
-    if (!mk) return;
-    ctx.strokeStyle = "#f79009"; ctx.setLineDash([4 * lw, 3 * lw]); ctx.strokeRect(mk.x, mk.y, mk.w, mk.h); ctx.setLineDash([]);
-    ctx.fillStyle = "#f79009"; ctx.fillText("M" + (i + 1), mk.x, mk.y - 3);
-  });
-  // ROIs of all meters (selected meter highlighted)
+/** Marker check in the browser: contrast and whether a similar spot exists within the search field. */
+function markerQuality(m) {
+  if (!S.refGray || !m) return null;
+  const W = S.ref.width, H = S.ref.height, n = m.w * m.h, g = new Float32Array(n);
+  let mean = 0;
+  for (let i = 0; i < n; i++) { g[i] = (m.rgb[3 * i] * 77 + m.rgb[3 * i + 1] * 150 + m.rgb[3 * i + 2] * 29) / 256; mean += g[i]; }
+  mean /= n;
+  let v = 0; for (let i = 0; i < n; i++) v += (g[i] - mean) ** 2;
+  const std = Math.sqrt(v / n);
+  const sx = S.cfg.alignment.search_x, sy = S.cfg.alignment.search_y;
+  let best = Infinity, bx = 0, by = 0;
+  const ssd = new Map();
+  for (let dy = -sy; dy <= sy; dy++) for (let dx = -sx; dx <= sx; dx++) {
+    const x0 = m.x + dx, y0 = m.y + dy;
+    if (x0 < 0 || y0 < 0 || x0 + m.w > W || y0 + m.h > H) continue;
+    let s = 0;
+    for (let y = 0; y < m.h; y += 2) { const row = (y0 + y) * W + x0, mr = y * m.w; for (let x = 0; x < m.w; x += 2) { const d = S.refGray[row + x] - g[mr + x]; s += d * d; } }
+    ssd.set(dx + "," + dy, s);
+    if (s < best) { best = s; bx = dx; by = dy; }
+  }
+  let second = Infinity;
+  for (const [k, s] of ssd) { const [dx, dy] = k.split(",").map(Number); if (Math.abs(dx - bx) > 3 || Math.abs(dy - by) > 3) second = Math.min(second, s); }
+  const samples = Math.ceil(m.w / 2) * Math.ceil(m.h / 2);
+  const ambiguous = isFinite(second) && second / samples < 0.25 * 2 * v / n;
+  const found = Math.abs(bx) + Math.abs(by) > 2 ? `found ${bx > 0 ? "+" : ""}${bx}, ${by > 0 ? "+" : ""}${by} px away` : "";
+  if (std < 12) return ["err", "Too little contrast"];
+  if (ambiguous) return ["warn", "Similar spot nearby: choose a more distinctive feature"];
+  if (found) return ["warn", "Not at its position in this picture (" + found + ")"];
+  return ["ok", "Distinctive"];
+}
+
+// ---------------------------------------------------------------- drawing
+function canvasScale(c) { return Math.max(1, c.width / 640); }
+function drawRois(ctx, s, results, opts = {}) {
+  ctx.lineWidth = 1.5 * s; ctx.font = `600 ${12 * s}px system-ui, sans-serif`; ctx.textBaseline = "bottom";
+  const label = (txt, x, y, color) => {
+    const w = ctx.measureText(txt).width + 6 * s, hh = 15 * s;
+    ctx.fillStyle = color; ctx.fillRect(x - ctx.lineWidth / 2, y - hh, w, hh);
+    ctx.fillStyle = "#fff"; ctx.fillText(txt, x + 3 * s - ctx.lineWidth / 2, y - 1.5 * s);
+  };
+  const cfg = opts.cfg || S.cfg;
   cfg.numbers.forEach((m, mi) => {
-    const alpha = mi === meterIdx ? 1 : 0.35;
-    const st = status && status.numbers[mi];
-    m.digits.forEach((r, i) => {
-      const sel = mi === meterIdx && selected && selected.kind === "digits" && selected.i === i;
-      ctx.strokeStyle = sel ? "#ff00ff" : `rgba(21,112,239,${alpha})`; ctx.strokeRect(r.x, r.y, r.w, r.h);
-      ctx.fillStyle = ctx.strokeStyle;
-      const v = st && st.digits[i] !== undefined ? (st.digits[i] < 0 ? "N" : st.digits[i].toFixed(1)) : "";
-      ctx.fillText(`${i + 1}${v ? ": " + v : ""}`, r.x, r.y - 3);
-    });
-    m.analogs.forEach((r, i) => {
-      const sel = mi === meterIdx && selected && selected.kind === "analogs" && selected.i === i;
-      ctx.strokeStyle = sel ? "#ff00ff" : `rgba(18,183,106,${alpha})`; ctx.strokeRect(r.x, r.y, r.w, r.h);
-      ctx.beginPath(); ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, 2 * Math.PI);
-      ctx.moveTo(r.x + r.w / 2, r.y); ctx.lineTo(r.x + r.w / 2, r.y + r.h); ctx.moveTo(r.x, r.y + r.h / 2); ctx.lineTo(r.x + r.w, r.y + r.h / 2); ctx.stroke();
-      ctx.fillStyle = ctx.strokeStyle;
-      const v = st && st.analogs[i] !== undefined ? st.analogs[i].toFixed(1) : "";
-      ctx.fillText(`${i + 1}${v ? ": " + v : ""}`, r.x, r.y - 3);
-    });
+    const cur = mi === S.meter;
+    const alpha = opts.allMeters || cur ? 1 : 0.35;
+    for (const kind of ["digits", "analogs"]) {
+      if (opts.only && opts.only !== kind && cur) ctx.globalAlpha = 0.45; else ctx.globalAlpha = alpha;
+      m[kind].forEach((r, i) => {
+        const sel = cfg === S.cfg && cur && S.sel && S.sel.kind === kind && S.sel.i === i;
+        const color = sel ? "#d946ef" : kind === "digits" ? "#2563eb" : "#16a34a";
+        ctx.strokeStyle = color; ctx.strokeRect(r.x, r.y, r.w, r.h);
+        if (kind === "analogs") {
+          ctx.beginPath(); ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, 2 * Math.PI); ctx.stroke();
+        }
+        const v = opts.values ? resultFor(mi, kind, r) : "";
+        label(v || String(i + 1), r.x, r.y, color);
+        if (sel && opts.handles) { ctx.fillStyle = color; ctx.fillRect(r.x + r.w - 5 * s, r.y + r.h - 5 * s, 10 * s, 10 * s); }
+      });
+    }
   });
-  if (drag && drag.rect) {
-    const r = drag.rect; ctx.strokeStyle = "#ff00ff"; ctx.setLineDash([3 * lw, 3 * lw]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
-  }
+  ctx.globalAlpha = 1;
+}
+function drawMarkers(ctx, s, handles) {
+  S.markers.forEach((m, i) => {
+    if (!m) return;
+    const sel = S.sel && S.sel.kind === "marker" && S.sel.i === i;
+    ctx.strokeStyle = sel ? "#d946ef" : "#f59e0b"; ctx.lineWidth = 2 * s; ctx.setLineDash([5 * s, 3 * s]);
+    ctx.strokeRect(m.x, m.y, m.w, m.h); ctx.setLineDash([]);
+    ctx.fillStyle = ctx.strokeStyle; ctx.font = `700 ${12 * s}px system-ui`; ctx.textBaseline = "bottom"; ctx.fillText("M" + (i + 1), m.x, m.y - 2 * s);
+    if (sel && handles) ctx.fillRect(m.x + m.w - 5 * s, m.y + m.h - 5 * s, 10 * s, 10 * s);
+  });
 }
 
-function canvasPos(e) {
-  const c = $("view"), b = c.getBoundingClientRect();
+function drawOverview() {
+  const c = $("ovCanvas"), im = S.ovView === "raw" ? S.raw : S.aligned;
+  $("ovEmpty").hidden = !!im;
+  if (!im) return;
+  c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const ctx = c.getContext("2d"); ctx.drawImage(im, 0, 0);
+  if (S.ovView === "aligned" && S.savedCfg) { const s = canvasScale(c); drawRois(ctx, s, S.status, { values: true, allMeters: true, cfg: S.savedCfg }); }
+}
+
+function drawEditor() {
+  const c = $("edCanvas");
+  $("edEmpty").hidden = !!S.refData;
+  if (!S.refData) return;
+  if (c.width !== S.ref.width || c.height !== S.ref.height) { c.width = S.ref.width; c.height = S.ref.height; }
+  const ctx = c.getContext("2d"), s = canvasScale(c);
+  ctx.drawImage(S.ref, 0, 0);
+  const step = S.step;
+  if (step === "picture" && S.grid) {
+    ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1;
+    for (let x = 40; x < c.width; x += 40) { ctx.beginPath(); ctx.moveTo(x + .5, 0); ctx.lineTo(x + .5, c.height); ctx.stroke(); }
+    for (let y = 40; y < c.height; y += 40) { ctx.beginPath(); ctx.moveTo(0, y + .5); ctx.lineTo(c.width, y + .5); ctx.stroke(); }
+  }
+  if (step !== "picture") {
+    if (step === "markers") drawMarkers(ctx, s, true);
+    else { ctx.globalAlpha = .5; drawMarkers(ctx, s, false); ctx.globalAlpha = 1; }
+    drawRois(ctx, s, S.status, { values: step === "reading", handles: step === "digits" || step === "dials", only: step === "digits" ? "digits" : step === "dials" ? "analogs" : null });
+  }
+  if (drag && drag.rect) { ctx.strokeStyle = "#d946ef"; ctx.lineWidth = 1.5 * s; ctx.setLineDash([4 * s, 3 * s]); const r = drag.rect; ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]); }
+}
+
+// ---------------------------------------------------------------- editor interaction
+let drag = null;
+const editKind = () => ({ markers: "marker", digits: "digits", dials: "analogs" })[S.step];
+function itemsOf(kind) { return kind === "marker" ? S.markers : meter()[kind]; }
+function ptr(e) {
+  const c = $("edCanvas"), b = c.getBoundingClientRect();
   return { x: Math.round((e.clientX - b.left) * c.width / b.width), y: Math.round((e.clientY - b.top) * c.height / b.height) };
 }
-
-function hitRoi(p) {
-  const m = meter(); if (!m) return null;
-  for (const kind of ["digits", "analogs"]) for (let i = m[kind].length - 1; i >= 0; i--) {
-    const r = m[kind][i]; if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return { kind, i };
+function hit(kind, p) {
+  const list = itemsOf(kind), s = canvasScale($("edCanvas"));
+  if (S.sel && S.sel.kind === kind) {
+    const r = list[S.sel.i];
+    if (r && Math.abs(p.x - (r.x + r.w)) <= 8 * s && Math.abs(p.y - (r.y + r.h)) <= 8 * s) return { i: S.sel.i, resize: true };
   }
+  for (let i = list.length - 1; i >= 0; i--) { const r = list[i]; if (r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return { i }; }
   return null;
 }
-
-$("view").addEventListener("pointerdown", (e) => {
-  if (!cfg) return;
-  const p = canvasPos(e);
-  $("view").setPointerCapture(e.pointerId);
-  if (mode === "select") {
-    const h = hitRoi(p); selected = h; renderRois();
-    if (h) { const r = meter()[h.kind][h.i]; drag = { move: true, r, ox: p.x - r.x, oy: p.y - r.y }; }
-    draw();
+function setMarker(i, r, rgb, changed = true) {
+  S.markers[i] = { x: r.x, y: r.y, w: r.w, h: r.h, rgb: rgb || cropRgb(r), changed };
+}
+const edCanvas = $("edCanvas");
+edCanvas.addEventListener("pointerdown", (e) => {
+  const kind = editKind(); if (!kind || !S.refData) return;
+  const p = ptr(e); edCanvas.setPointerCapture(e.pointerId); edCanvas.focus();
+  const hh = hit(kind, p);
+  if (hh) {
+    S.sel = { kind, i: hh.i };
+    const r = itemsOf(kind)[hh.i];
+    drag = { kind, i: hh.i, resize: hh.resize, ox: p.x - r.x, oy: p.y - r.y, orig: { ...r }, snap: snapshot() };
   } else {
-    drag = { start: p, rect: { x: p.x, y: p.y, w: 0, h: 0 } };
+    if (kind === "marker") S.sel = { kind, i: S.markerSlot };
+    drag = { kind, start: p, rect: { x: p.x, y: p.y, w: 0, h: 0 } };
   }
+  renderAll();
 });
-$("view").addEventListener("pointermove", (e) => {
-  if (!drag) return;
-  const p = canvasPos(e);
-  if (drag.move) { drag.r.x = Math.max(0, p.x - drag.ox); drag.r.y = Math.max(0, p.y - drag.oy); setDirty(); }
-  else {
+edCanvas.addEventListener("pointermove", (e) => {
+  const kind = editKind();
+  if (!drag) {
+    if (kind && S.refData) { const hh = hit(kind, ptr(e)); edCanvas.style.cursor = hh ? (hh.resize ? "nwse-resize" : "move") : "crosshair"; }
+    return;
+  }
+  const p = ptr(e), W = edCanvas.width, H = edCanvas.height;
+  if (drag.rect) {
     const s = drag.start;
-    drag.rect = { x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y) };
-    if (mode === "analog" || e.shiftKey) { const d = Math.max(drag.rect.w, drag.rect.h); drag.rect.w = drag.rect.h = d; }
+    const r = { x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y) };
+    if (drag.kind === "analogs" || e.shiftKey) { r.w = r.h = Math.max(r.w, r.h); if (p.x < s.x) r.x = s.x - r.w; if (p.y < s.y) r.y = s.y - r.h; }
+    if (drag.kind === "marker") { r.w = Math.min(r.w, 128); r.h = Math.min(r.h, 128); }
+    drag.rect = r;
+  } else {
+    const r = itemsOf(drag.kind)[drag.i];
+    if (!drag.moved) { S.history.push(drag.snap); drag.moved = true; }
+    if (drag.resize) {
+      r.w = clamp(p.x - r.x, 4, drag.kind === "marker" ? 128 : W - r.x); r.h = clamp(p.y - r.y, 4, drag.kind === "marker" ? 128 : H - r.y);
+      if (drag.kind === "analogs") r.w = r.h = Math.max(r.w, r.h);
+    } else { r.x = clamp(p.x - drag.ox, 0, W - r.w); r.y = clamp(p.y - drag.oy, 0, H - r.h); }
+    setDirty(true);
   }
-  draw();
+  drawEditor();
 });
-$("view").addEventListener("pointerup", async () => {
+edCanvas.addEventListener("pointerup", () => {
   if (!drag) return;
   const d = drag; drag = null;
-  if (d.move) { renderRois(); draw(); return; }
-  const r = d.rect;
-  if (r.w < 4 || r.h < 4) { draw(); return; }
-  if (mode === "digit" || mode === "analog") {
-    const kind = mode === "digit" ? "digits" : "analogs";
-    const roi = { x: r.x, y: r.y, w: r.w, h: r.h }; if (kind === "analogs") roi.ccw = false;
-    meter()[kind].push(roi); selected = { kind, i: meter()[kind].length - 1 }; setDirty(); renderRois();
-  } else if (mode === "marker0" || mode === "marker1") {
-    await uploadMarkerFromImage(mode === "marker0" ? 0 : 1, r);
+  if (d.rect) {
+    const r = d.rect;
+    if (r.w >= 6 && r.h >= 6) {
+      if (d.kind === "marker") edit(() => { setMarker(S.markerSlot, r); S.sel = { kind: "marker", i: S.markerSlot }; S.markerSlot = S.markers[1 - S.markerSlot] ? S.markerSlot : 1 - S.markerSlot; });
+      else edit(() => {
+        const roi = { x: r.x, y: r.y, w: r.w, h: r.h }, list = meter()[d.kind];
+        if (d.kind === "analogs") { roi.ccw = false; list.push(roi); }
+        else { list.push(roi); list.sort((a, b) => a.x - b.x); }   // digits are read from left to right
+        S.sel = { kind: d.kind, i: list.indexOf(roi) };
+      });
+      return;
+    }
+  } else if (d.moved && d.kind === "marker") {
+    const m = S.markers[d.i]; setMarker(d.i, m);   // re-cut at the new place
   }
-  draw();
+  renderAll();
 });
+edCanvas.addEventListener("keydown", (e) => {
+  if (!S.sel || !editKind()) return;
+  const r = itemsOf(S.sel.kind)[S.sel.i]; if (!r) return;
+  const step = e.altKey ? 10 : 1, d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (d) {
+    e.preventDefault();
+    edit(() => {
+      if (e.shiftKey) { r.w = Math.max(4, r.w + d[0] * step); r.h = Math.max(4, r.h + d[1] * step); if (S.sel.kind === "analogs") r.w = r.h = Math.max(r.w, r.h); }
+      else { r.x = Math.max(0, r.x + d[0] * step); r.y = Math.max(0, r.y + d[1] * step); }
+      if (S.sel.kind === "marker") setMarker(S.sel.i, r);
+    });
+  } else if ((e.key === "Delete" || e.key === "Backspace") && S.sel.kind !== "marker") {
+    e.preventDefault(); removeRoi(S.sel.kind, S.sel.i);
+  }
+});
+function removeRoi(kind, i) { edit(() => { meter()[kind].splice(i, 1); S.sel = null; }); }
 
-async function uploadMarkerFromImage(idx, r) {
-  if (!imgLoaded || $("showRaw").checked) return msg("Markers are cut from the aligned image (disable 'show raw')", false);
-  if (r.w > 128 || r.h > 128) return msg("Markers must be at most 128x128 pixels", false);
-  const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
-  const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0);
-  const data = ctx.getImageData(r.x, r.y, r.w, r.h).data;
-  await sendMarker(idx, r.x, r.y, r.w, r.h, data);
+// ---------------------------------------------------------------- overview
+function renderOverview() {
+  const st = S.status, box = $("meterCards");
+  if (!st) return;
+  renderOverviewMeta();
+  const key = JSON.stringify(st.numbers);   // rebuild the cards only when something changed
+  if (key === renderOverview.key) return;
+  renderOverview.key = key;
+  box.replaceChildren();
+  st.numbers.forEach((n) => {
+    const err = n.error && n.error !== "no error";
+    const inp = h("input", { type: "number", step: "any", placeholder: n.value || "value" });
+    const set = async () => {
+      const v = parseFloat(inp.value); if (isNaN(v)) return toast("Enter the value shown on the meter", true);
+      try { await api("/previous_value", { json: { number: n.name, value: v } }); toast(`${n.name}: value set to ${v}`); inp.value = ""; poll(); }
+      catch (e) { toast(e.message, true); }
+    };
+    box.append(h("div", { class: "card meter" },
+      h("div", { class: "row" }, h("span", { class: "name" }, n.name), h("span", { class: "spacer" }),
+        h("span", { class: "badge " + (err ? "err" : n.value ? "ok" : "") }, err ? "Rejected" : n.value ? "OK" : "No reading")),
+      h("div", { class: "value" }, n.value || "—"),
+      h("div", { class: "facts" },
+        h("span", {}, "Read ", h("b", {}, n.raw || "—")),
+        n.rate !== undefined && h("span", {}, "Rate ", h("b", {}, n.rate.toFixed(4)), " /min"),
+        n.previous_value !== undefined && h("span", {}, "Previous ", h("b", {}, n.previous_value))),
+      err && h("div", { class: "msg", style: "color:var(--err)" }, n.error),
+      h("details", {}, h("summary", {}, "Correct the value"),
+        h("div", { class: "row", style: "margin-top:8px" }, inp, h("button", { class: "btn small", onclick: set }, "Set")),
+        h("div", { class: "muted small", style: "margin-top:4px" }, "Enter the value shown on the meter. The next reading continues from it."))));
+  });
+}
+const STAGES = [["wait", "picture", "#94a3b8"], ["decode", "decode", "#60a5fa"], ["rotate", "rotate", "#a78bfa"], ["align", "align", "#f59e0b"],
+  ["encode", "encode", "#64748b"], ["digits", "digits", "#2563eb"], ["analogs", "dials", "#16a34a"]];
+function renderDiag() {
+  const box = $("diag"), st = S.status;
+  box.hidden = !S.expert || !st;
+  if (box.hidden) return;
+  const t = st.times || {}, total = STAGES.reduce((a, [k]) => a + (t[k] || 0), 0) || 1;
+  const kb = (b) => (b === undefined ? "—" : Math.round(b / 1024) + " kB");
+  const hp = st.heap || {}, a = st.alignment || {};
+  box.replaceChildren(
+    h("h2", {}, "Diagnostics"),
+    h("div", { class: "group" }, `Last reading · ${(total / 1000).toFixed(1)} s`),
+    h("div", { class: "bar" }, STAGES.map(([k, , col]) => h("span", { style: `width:${100 * (t[k] || 0) / total}%;background:${col}`, title: `${k}: ${t[k] || 0} ms` }))),
+    h("div", { class: "legend" }, STAGES.map(([k, label, col]) => h("span", {}, h("i", { style: "background:" + col }), `${label} ${t[k] || 0} ms`))),
+    h("div", { class: "group" }, "Alignment"),
+    h("dl", { class: "kv" },
+      h("dt", {}, "Method"), h("dd", {}, a.algorithm || "—"),
+      h("dt", {}, "Correction"), h("dd", {}, `${a.dx || 0}, ${a.dy || 0} px · ${(+a.angle || 0).toFixed(2)}°`),
+      ...(st.markers || []).flatMap((m, i) => m ? [h("dt", {}, "Marker " + (i + 1)), h("dd", {}, m.found_x >= 0 ? `found ${m.found_x}, ${m.found_y} (target ${m.x}, ${m.y})` : "not searched")] : [])),
+    h("div", { class: "group" }, "Models"),
+    h("dl", { class: "kv" }, Object.entries(st.models || {}).flatMap(([k, m]) => [h("dt", {}, k), h("dd", {}, `${m.type} · ${m.input_width}×${m.input_height} · arena ${kb(m.arena_used)}`)])),
+    h("div", { class: "group" }, "Memory"),
+    h("dl", { class: "kv" },
+      h("dt", {}, "Internal RAM"), h("dd", {}, `${kb(hp.internal_free)} free · largest block ${kb(hp.internal_largest)}`),
+      h("dt", {}, "PSRAM"), h("dd", {}, `${kb(hp.psram_free)} free · largest block ${kb(hp.psram_largest)}`)));
+}
+function renderOverviewMeta() {
+  renderDiag();
+  const st = S.status, a = st.alignment || {};
+  const ago = S.lastSeen ? Math.round((Date.now() - S.lastSeen) / 1000) : null;
+  $("ovMeta").textContent = [
+    st.rounds ? `Reading #${st.rounds}` + (ago !== null ? ` · ${ago < 60 ? ago + " s" : Math.round(ago / 60) + " min"} ago` : "") : "",
+    st.duration_ms ? `took ${(st.duration_ms / 1000).toFixed(1)} s` : "",
+    a.algorithm && a.algorithm !== "off" ? `shift ${a.dx}, ${a.dy} px · ${(+a.angle).toFixed(2)}°` : "",
+  ].filter(Boolean).join(" · ");
+  drawOverview();
 }
 
-async function sendMarker(idx, x, y, w, h, rgba) {
-  const buf = new Uint8Array(8 + w * h * 3), dv = new DataView(buf.buffer);
-  dv.setUint16(0, x, true); dv.setUint16(2, y, true); dv.setUint16(4, w, true); dv.setUint16(6, h, true);
-  for (let i = 0; i < w * h; i++) { buf[8 + 3 * i] = rgba[4 * i]; buf[9 + 3 * i] = rgba[4 * i + 1]; buf[10 + 3 * i] = rgba[4 * i + 2]; }
-  try {
-    await api("/marker" + idx, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf });
-    msg(`Marker ${idx + 1} stored (${w}x${h} at ${x},${y})`);
-    setTimeout(refreshStatus, 800);
-  } catch (e) { msg(e.message, false); }
+// ---------------------------------------------------------------- setup panels
+function stepDone(k) {
+  if (!S.cfg) return false;
+  const m = meter();
+  return { picture: !!S.raw, camera: !!S.cfg.camera, markers: !!(S.markers[0] && S.markers[1]) && !S.markersStale, digits: m.digits.length > 0,
+    dials: m.analogs.length > 0, reading: false, backup: false }[k];
+}
+function renderSteps() {
+  // rebuilt only when something changed: replacing the buttons between mousedown and mouseup loses the click
+  const key = JSON.stringify([S.step, S.expert, steps().map(([k]) => stepDone(k))]);
+  if (key === renderSteps.key) return;
+  renderSteps.key = key;
+  $("steps").replaceChildren(...steps().map(([k, label], i) => h("li", {}, h("button", {
+    class: stepDone(k) ? "done" : "", "aria-current": S.step === k ? "step" : false,
+    onclick: () => { S.step = k; S.sel = null; renderAll(); },
+  }, h("span", { class: "n" }, stepDone(k) ? "✓" : i + 1), label))));
+}
+// <label> only around a single input, so clicking the text does not toggle another control
+const field = (label, help, control) => h(control.tagName === "INPUT" || control.tagName === "SELECT" ? "label" : "div", { class: "field" }, h("span", {}, label, help && h("span", { class: "hint" }, help)), control);
+function num(obj, key, opts = {}) {
+  return h("input", { type: "number", step: opts.step || "any", value: obj[key], min: opts.min, max: opts.max,
+    onchange: (e) => edit(() => { const v = opts.int ? parseInt(e.target.value) : parseFloat(e.target.value); obj[key] = isNaN(v) ? 0 : v; opts.after && opts.after(); }) });
+}
+function check(obj, key, after) {
+  return h("input", { type: "checkbox", checked: !!obj[key], onchange: (e) => edit(() => { obj[key] = e.target.checked; after && after(); }) });
+}
+function meterPicker() {
+  if (S.cfg.numbers.length < 2) return null;
+  return h("div", { class: "seg" }, S.cfg.numbers.map((n, i) => h("button", { "aria-pressed": String(i === S.meter), onclick: () => { S.meter = i; S.sel = null; renderAll(); } }, n.name)));
+}
+function foundText(i) {
+  const st = S.status && S.status.markers[i];
+  if (!st || st.found_x === undefined || st.found_x < 0) return "";
+  const dx = st.found_x - st.x, dy = st.found_y - st.y;
+  return `Last reading: found at ${st.found_x}, ${st.found_y} (${dx >= 0 ? "+" : ""}${dx}, ${dy >= 0 ? "+" : ""}${dy})`;
+}
+/** What the model gets: the box resized to the model input (shown enlarged). */
+function modelInput(kind, r) {
+  const mdl = S.status && S.status.models && S.status.models[kind === "digits" ? "digit" : "analog"];
+  if (!mdl || !S.refData) return null;
+  const c = document.createElement("canvas"); c.width = mdl.input_width; c.height = mdl.input_height; c.className = "model-in";
+  c.title = `Model input ${mdl.input_width}×${mdl.input_height}`;
+  const ctx = c.getContext("2d"); ctx.imageSmoothingQuality = "high"; ctx.drawImage(S.ref, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+  return c;
+}
+function rotationChanged() { renderReference(); S.markersStale = geometryChanged() && !!(S.markers[0] || S.markers[1]); }
+
+// Camera settings (expert): [key, label, kind, min/options, max, hint]. Values not set here keep the YAML/sensor value.
+const CAM = [
+  ["Flash & timing"],
+  ["flash", "Flash brightness", "range", 0, 100, "%", "flash"],
+  ["capture_delay", "Wait with flash on before the picture", "num", 0, 10000, "ms"],
+  ["Picture"],
+  ["brightness", "Brightness", "range", -2, 2],
+  ["contrast", "Contrast", "range", -2, 2],
+  ["saturation", "Saturation", "range", -2, 2],
+  ["sharpness", "Sharpness", "range", -2, 2, "not supported by every sensor"],
+  ["special_effect", "Effect", "select", ["none", "negative", "grayscale", "red tint", "green tint", "blue tint", "sepia"]],
+  ["hmirror", "Mirror horizontally", "bool"],
+  ["vflip", "Flip vertically", "bool"],
+  ["jpeg_quality", "JPEG quality", "range", 6, 63, "lower is better, bigger files"],
+  ["Exposure"],
+  ["aec", "Automatic exposure", "bool"],
+  ["ae_level", "Exposure correction", "range", -2, 2, "automatic exposure only"],
+  ["aec_value", "Exposure time", "range", 0, 1200, "manual exposure only"],
+  ["aec2", "Exposure DSP (night mode)", "bool"],
+  ["Gain"],
+  ["agc", "Automatic gain", "bool"],
+  ["agc_gain", "Gain", "range", 0, 30, "manual gain only"],
+  ["gain_ceiling", "Gain limit", "select", ["2×", "4×", "8×", "16×", "32×", "64×", "128×"]],
+  ["White balance"],
+  ["awb", "Automatic white balance", "bool"],
+  ["awb_gain", "White balance gain", "bool"],
+  ["wb_mode", "Light", "select", ["auto", "sunny", "cloudy", "office", "home"]],
+  ["Sensor corrections"],
+  ["bpc", "Black pixel correction", "bool"],
+  ["wpc", "White pixel correction", "bool"],
+  ["raw_gma", "Gamma correction", "bool"],
+  ["lenc", "Lens correction", "bool"],
+  ["dcw", "Downsize (DCW)", "bool"],
+  ["denoise", "Denoise", "range", 0, 8],
+];
+function camPanel() {
+  const info = (S.status && S.status.camera) || {}, sensor = info.sensor || {};
+  if (!info.settings) return [h("div", { class: "card-head" }, h("h2", {}, "Camera")),
+    h("p", { class: "muted small" }, "Camera settings need an esp32_camera. The simulated camera of the emulation has none.")];
+  const c = S.cfg.camera || {};
+  const setv = (k, v) => edit(() => { S.cfg.camera = Object.assign(S.cfg.camera || {}, { [k]: v }); }, { render: false });
+  const unset = (k) => edit(() => { delete S.cfg.camera[k]; if (!Object.keys(S.cfg.camera).length) delete S.cfg.camera; });
+  const out = [h("div", { class: "card-head" }, h("h2", {}, "Camera"), h("span", { class: "spacer" }),
+      S.cfg.camera && h("button", { class: "btn small ghost", title: "Remove all camera settings; the YAML values apply again after a restart", onclick: () => edit(() => delete S.cfg.camera) }, "Use YAML values")),
+    h("p", { class: "muted small" }, "Settings marked “set” override the YAML. Save & read to see the effect on the next picture.")];
+  for (const [k, label, kind, a, b, hint, need] of CAM) {
+    if (!label) { out.push(h("div", { class: "group" }, k)); continue; }
+    if (need === "flash" && !info.flash) continue;
+    const cur = c[k] !== undefined ? c[k] : k === "flash" ? info.flash_brightness ?? 50 : sensor[k] !== undefined ? +sensor[k] : k === "capture_delay" ? "" : 0;
+    let ctl;
+    if (kind === "bool") ctl = h("input", { type: "checkbox", checked: !!cur, onchange: (e) => { setv(k, e.target.checked); renderSetup(); } });
+    else if (kind === "select") ctl = h("select", { onchange: (e) => { setv(k, +e.target.value); renderSetup(); } }, a.map((t, i) => h("option", { value: i, selected: i === cur }, t)));
+    else if (kind === "num") ctl = h("input", { type: "number", min: a, max: b, step: 100, value: cur, placeholder: "YAML value", onchange: (e) => { setv(k, clamp(+e.target.value || 0, a, b)); renderSetup(); } });
+    else {
+      const o = h("output", {}, cur);
+      ctl = h("span", { class: "ctl" }, h("input", { type: "range", min: a, max: b, value: cur, oninput: (e) => (o.textContent = e.target.value), onchange: (e) => { setv(k, +e.target.value); renderSetup(); } }), o);
+    }
+    out.push(h("div", { class: "field" }, h("span", {}, label,
+      c[k] !== undefined && h("button", { class: "custom", title: "Remove this setting (back to the YAML value after a restart)", onclick: () => unset(k) }, "set ✕"),
+      typeof hint === "string" && kind !== "select" && h("span", { class: "hint" }, hint === "%" || hint === "ms" ? "" : hint)), ctl));
+  }
+  if (sensor.pid) out.push(h("p", { class: "muted small" }, `Sensor ID 0x${(+sensor.pid).toString(16)}. Unset values show the current sensor state.`));
+  return out;
 }
 
-$("btnUpload").onclick = () => {
-  const f = $("upFile").files[0]; if (!f) return msg("Choose a file", false);
-  const im = new Image();
-  im.onload = async () => {
-    const w = im.naturalWidth, h = im.naturalHeight;
-    if (w > 128 || h > 128) return msg("Marker image must be at most 128x128 pixels", false);
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
-    const ctx = c.getContext("2d"); ctx.drawImage(im, 0, 0);
-    await sendMarker(parseInt($("upIdx").value), parseInt($("upX").value) || 0, parseInt($("upY").value) || 0, w, h, ctx.getImageData(0, 0, w, h).data);
-    URL.revokeObjectURL(im.src);
-  };
-  im.src = URL.createObjectURL(f);
+const PANELS = {
+  camera: camPanel,
+  picture() {
+    const c = S.cfg;
+    const setRot = (v) => edit(() => { c.rotation = Math.round(clamp(v, -180, 180) * 10) / 10; rotationChanged(); });
+    return [
+      h("div", { class: "card-head" }, h("h2", {}, "Straighten the picture")),
+      h("p", { class: "muted small" }, "Turn the picture until the digits are level. Use the grid as a guide."),
+      h("div", { class: "row" }, h("input", { type: "range", min: -45, max: 45, step: 0.1, value: clamp(c.rotation, -45, 45), oninput: (e) => { if (S.rotStart === undefined) S.rotStart = c.rotation; c.rotation = +e.target.value; renderReference(); drawEditor(); $("rotVal").value = c.rotation; },
+        onchange: (e) => { if (S.rotStart !== undefined) c.rotation = S.rotStart; S.rotStart = undefined; setRot(+e.target.value); } })),
+      h("div", { class: "row" },
+        h("button", { class: "btn small", onclick: () => setRot(c.rotation - 90) }, "↺ 90°"),
+        h("button", { class: "btn small", onclick: () => setRot(c.rotation - 0.1) }, "−0.1"),
+        h("input", { type: "number", id: "rotVal", step: 0.1, value: c.rotation, onchange: (e) => setRot(+e.target.value || 0) }), "°",
+        h("button", { class: "btn small", onclick: () => setRot(c.rotation + 0.1) }, "+0.1"),
+        h("button", { class: "btn small", onclick: () => setRot(c.rotation + 90) }, "↻ 90°")),
+      h("div", {},
+        field("Swap width and height", "For a camera mounted sideways (with ±90°)", check(c, "flip", rotationChanged)),
+        field("Smooth rotation", "Better quality, slower", check(c, "antialiasing", rotationChanged)),
+        field("Show grid", null, h("input", { type: "checkbox", checked: S.grid, onchange: (e) => { S.grid = e.target.checked; drawEditor(); } }))),
+      !S.raw && h("p", { class: "small", style: "color:var(--warn)" }, "No picture yet: press Read now."),
+    ];
+  },
+  markers() {
+    const al = S.cfg.alignment;
+    const slot = (i) => {
+      const m = S.markers[i], q = markerQuality(m);
+      const sel = S.markerSlot === i;
+      return h("div", { class: "slot" + (sel ? " sel" : ""), onclick: () => { S.markerSlot = i; S.sel = m ? { kind: "marker", i } : null; renderAll(); } },
+        h("div", { class: "thumb" }, m ? rgbCanvas(m.rgb, m.w, m.h) : h("span", { class: "muted small" }, "empty")),
+        h("div", { class: "grow" },
+          h("b", {}, "Marker " + (i + 1)),
+          h("div", { class: "muted small" }, m ? `${m.w}×${m.h} at ${m.x}, ${m.y}` : sel ? "Drag a box on the picture" : "Select, then drag a box"),
+          S.expert && m && foundText(i) && h("div", { class: "muted small" }, foundText(i)),
+          q && h("span", { class: "badge " + q[0] }, q[1])));
+    };
+    return [
+      h("div", { class: "card-head" }, h("h2", {}, "Alignment markers")),
+      h("p", { class: "muted small" }, "Two small, high-contrast features that do not move (printed text, screws), far apart from each other. Each picture is shifted and turned so the markers are back at their positions."),
+      S.markersStale && h("div", { class: "row small", style: "color:var(--warn)" }, "The rotation changed after the markers were cut.",
+        h("button", { class: "btn small", onclick: () => edit(() => { S.markers.forEach((m, i) => m && setMarker(i, m)); S.markersStale = false; }) }, "Cut again at the same place")),
+      h("div", { class: "list" }, slot(0), slot(1)),
+      h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => pickFiles("image/*", false, (f) => markerFromFile(S.markerSlot, f[0])) }, "Load image for marker " + (S.markerSlot + 1) + "…")),
+      h("details", { open: S.expert }, h("summary", {}, "Alignment options"),
+        field("Method", null, h("select", { onchange: (e) => edit(() => (al.algorithm = e.target.value)) },
+          [["default", "Standard"], ["high_accuracy", "High accuracy (slow)"], ["fast", "Fast"], ["off", "Off"]].map(([v, t]) => h("option", { value: v, selected: al.algorithm === v }, t)))),
+        field("Search range x (px)", "How far the camera may have moved", num(al, "search_x", { int: true, min: 1, max: 200 })),
+        field("Search range y (px)", null, num(al, "search_y", { int: true, min: 1, max: 200 }))),
+    ];
+  },
+  digits() { return roiPanel("digits"); },
+  dials() { return roiPanel("analogs"); },
+  reading() {
+    const m = meter();
+    const fieldFor = ([k, label, help, type]) => {
+      if (type === "bool") return field(label, help, check(m, k));
+      if (type === "maxrate") return field(label, "Readings that change more are rejected",
+        h("span", { class: "row", style: "flex-wrap:nowrap" }, check(m, "use_max_rate"),
+          h("input", { type: "number", step: "any", value: m.max_rate, style: "width:80px", disabled: !m.use_max_rate, onchange: (e) => edit(() => (m.max_rate = parseFloat(e.target.value) || 0)) }),
+          h("select", { disabled: !m.use_max_rate, onchange: (e) => edit(() => (m.max_rate_type = e.target.value)) },
+            h("option", { value: "absolute", selected: m.max_rate_type === "absolute" }, "per reading"),
+            h("option", { value: "rate", selected: m.max_rate_type === "rate" }, "per minute"))));
+      return field(label, help, num(m, k, { int: type === "int", step: type === "int" ? 1 : "any" }));
+    };
+    const more = [...PP.filter((f) => f[5]).map(fieldFor),
+      field("Forget the previous value after (min)", "At startup, older values are not used", num(S.cfg, "previous_value_max_age", { int: true, min: 0 }))];
+    return [
+      h("div", { class: "card-head" }, h("h2", {}, "Reading"), h("span", { class: "spacer" }), meterPicker()),
+      h("div", {}, PP.filter((f) => !f[5]).map(fieldFor)),
+      S.expert ? [h("div", { class: "group" }, "Expert"), h("div", {}, more), readingTrace()]
+        : h("details", {}, h("summary", {}, "More options"), h("div", {}, more)),
+    ];
+  },
+  backup() {
+    return [
+      h("div", { class: "card-head" }, h("h2", {}, "Backup & import")),
+      h("div", { class: "row" },
+        h("button", { class: "btn", onclick: downloadBackup }, "Download backup"),
+        h("button", { class: "btn", onclick: () => pickFiles(".json,application/json", false, (f) => restoreBackup(f[0])) }, "Restore…")),
+      h("p", { class: "muted small" }, "The backup contains all settings and both markers (unsaved changes included)."),
+      h("h2", { style: "margin-top:20px" }, "Import from the original firmware"),
+      dropzone(),
+      h("details", {}, h("summary", {}, "Edit settings as JSON"),
+        h("textarea", { id: "jsonText", spellcheck: "false" }, JSON.stringify(S.cfg, null, 2)),
+        h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "btn small", onclick: () => {
+          try { const c = normalize(JSON.parse($("jsonText").value), S.cfg.numbers.map((n) => n.name)); edit(() => { S.cfg = c; rotationChanged(); }); toast("Applied, not saved yet"); }
+          catch (e) { toast("Invalid JSON: " + e.message, true); }
+        } }, "Apply"))),
+    ];
+  },
 };
 
-document.querySelectorAll("button.mode").forEach((b) => b.onclick = () => {
-  mode = b.dataset.mode;
-  document.querySelectorAll("button.mode").forEach((x) => x.classList.toggle("active", x === b));
-  $("hint").textContent = {
-    select: "Click a ROI to select it, drag to move it.",
-    marker0: "Drag a rectangle around a distinctive, high contrast feature (max. 128x128). It is stored immediately.",
-    marker1: "Drag a rectangle around a second feature, far away from the first one. It is stored immediately.",
-    digit: "Drag a rectangle around one digit (from left to right).",
-    analog: "Drag a square around one pointer dial (from the highest to the lowest).",
-  }[mode];
-});
-$("meterSel").onchange = () => { meterIdx = parseInt($("meterSel").value); selected = null; fillPP(); renderRois(); draw(); };
-$("showRaw").onchange = () => loadImage();
-$("rotation").onchange = () => { cfg.rotation = parseFloat($("rotation").value) || 0; setDirty(); };
-$("flip").onchange = () => { cfg.flip = $("flip").checked; setDirty(); };
-$("antialiasing").onchange = () => { cfg.antialiasing = $("antialiasing").checked; setDirty(); };
-$("algo").onchange = () => { cfg.alignment.algorithm = $("algo").value; setDirty(); };
-$("searchX").onchange = () => { cfg.alignment.search_x = parseInt($("searchX").value) || 0; setDirty(); };
-$("searchY").onchange = () => { cfg.alignment.search_y = parseInt($("searchY").value) || 0; setDirty(); };
-$("maxAge").onchange = () => { cfg.previous_value_max_age = parseInt($("maxAge").value) || 0; setDirty(); };
-$("btnEqualize").onclick = () => {
-  const d = meter().digits; if (!d.length) return;
-  d.forEach((r) => { r.w = d[0].w; r.h = d[0].h; }); setDirty(); renderRois(); draw();
+/** Last reading of the selected meter, step by step (expert). */
+function readingTrace() {
+  const n = S.status && S.status.numbers[S.meter];
+  if (!n) return null;
+  const v = (x, d = 4) => (x === undefined ? "—" : typeof x === "number" ? (+x.toFixed(d)).toString() : x);
+  return [h("div", { class: "group" }, "Last reading"),
+    h("dl", { class: "kv" },
+      h("dt", {}, "Digits"), h("dd", { class: "vals" }, (n.digits || []).map((x) => fmtX(x)).join("  ") || "—"),
+      h("dt", {}, "Dials"), h("dd", { class: "vals" }, (n.analogs || []).map((x) => fmtX(x)).join("  ") || "—"),
+      h("dt", {}, "Raw"), h("dd", {}, v(n.raw)),
+      h("dt", {}, "Previous"), h("dd", {}, v(n.previous_value, 6)),
+      h("dt", {}, "Result"), h("dd", {}, v(n.value)),
+      h("dt", {}, "Change"), h("dd", {}, v(n.change, 6)),
+      h("dt", {}, "Rate"), h("dd", {}, n.rate === undefined ? "—" : v(n.rate, 6) + " /min"),
+      h("dt", {}, "Check"), h("dd", { style: n.error && n.error !== "no error" ? "color:var(--err)" : "" }, v(n.error)))];
+}
+
+function roiPanel(kind) {
+  const m = meter(), list = m[kind];
+  const isDigit = kind === "digits";
+  const items = list.map((r, i) => {
+    const sel = S.sel && S.sel.kind === kind && S.sel.i === i;
+    const res = resultFor(S.meter, kind, r);
+    return h("div", { class: "item" + (sel ? " sel" : ""), onclick: (e) => { if (e.target.closest("button,input")) return; S.sel = { kind, i }; renderAll(); edCanvas.focus(); } },
+      thumb(r), S.expert && modelInput(kind, r),
+      h("div", { class: "grow" }, h("b", {}, (isDigit ? "Digit " : "Dial ") + (i + 1)),
+        S.expert
+          ? h("div", { class: "xywh" }, ["x", "y", "w", "h"].map((k) => h("input", { type: "number", class: "mini", title: k, value: r[k], min: k === "w" || k === "h" ? 4 : 0,
+              onchange: (e) => edit(() => { r[k] = Math.max(k === "w" || k === "h" ? 4 : 0, parseInt(e.target.value) || 0); if (!isDigit && (k === "w" || k === "h")) r.w = r.h = r[k]; }) })))
+          : h("div", { class: "muted small" }, `${r.w}×${r.h} at ${r.x}, ${r.y}`),
+        !isDigit && h("label", { class: "small row", style: "gap:4px" }, h("input", { type: "checkbox", checked: !!r.ccw, onchange: (e) => edit(() => (r.ccw = e.target.checked)) }), "counter-clockwise")),
+      h("span", { class: "res", title: "Last reading" }, res),
+      !isDigit && i > 0 && h("button", { class: "btn ghost small", title: "Move up (dials are read from the largest to the smallest)",
+        onclick: () => edit(() => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; S.sel = { kind, i: i - 1 }; }) }, "↑"),
+      h("button", { class: "btn ghost small", title: "Remove", onclick: () => removeRoi(kind, i) }, "✕"));
+  });
+  const same = () => edit(() => { const a = list[0]; list.forEach((r) => { r.w = a.w; r.h = a.h; }); });
+  const spread = () => edit(() => {
+    const a = list[0], b = list[list.length - 1], n = list.length - 1;
+    list.forEach((r, i) => { r.w = a.w; r.h = a.h; r.x = Math.round(a.x + (b.x - a.x) * i / n); r.y = Math.round(a.y + (b.y - a.y) * i / n); });
+  });
+  return [
+    h("div", { class: "card-head" }, h("h2", {}, isDigit ? "Digits" : "Dials (pointers)"), h("span", { class: "spacer" }), meterPicker()),
+    h("p", { class: "muted small" }, isDigit
+      ? "Drag a box around each digit. Leave a little space above and below the digit."
+      : "Drag a square around each dial, from the largest (×0.1) to the smallest; ↑ changes the order. The center of the box should be on the axis of the pointer."),
+    list.length ? h("div", { class: "list" }, items) : h("div", { class: "muted small" }, "None yet."),
+    list.length > 1 && h("div", { class: "row" },
+      h("button", { class: "btn small", onclick: same }, "Same size as first"),
+      h("button", { class: "btn small", onclick: spread, title: "Places them evenly between the first and the last" }, "Space evenly")),
+    list.length > 0 && h("button", { class: "btn small ghost", style: "color:var(--err)", onclick: () => edit(() => { m[kind] = []; S.sel = null; }) }, "Remove all"),
+  ];
+}
+
+const HINTS = {
+  camera: "Camera settings take effect with the next picture: Save & read, then compare.",
+  picture: "The picture of the last reading. A changed rotation is previewed here and applied on the device after saving.",
+  markers: "Drag a box (max. 128×128) to cut the selected marker. Drag a marker to move it, its corner to resize.",
+  digits: "Drag to add. Click to select, drag to move, corner to resize. <kbd>←↑→↓</kbd> move, <kbd>Shift</kbd>+arrows resize, <kbd>Alt</kbd> ×10, <kbd>Del</kbd> remove.",
+  dials: "Drag to add a square. Click to select, drag to move, corner to resize. <kbd>←↑→↓</kbd> move, <kbd>Shift</kbd>+arrows resize, <kbd>Del</kbd> remove.",
+  reading: "Numbers above the boxes are the results of the last reading.",
+  backup: "",
 };
-$("btnReload").onclick = () => loadConfig().then(() => msg("Changes discarded"));
-$("btnSave").onclick = async () => {
+
+function renderSetup() {
+  if (!S.cfg) return;
+  renderSteps();
+  $("panel").replaceChildren(...PANELS[S.step]().flat(Infinity).filter(Boolean));
+  $("edHint").innerHTML = (S.refIsPreview && S.refData ? "<b>Preview of the new rotation</b> (camera picture). " : "") + HINTS[S.step];
+  drawEditor();
+}
+function renderAll() {
+  renderOverview();
+  if (S.page === "setup") renderSetup();
+}
+
+// ---------------------------------------------------------------- files: marker images, backup, config.ini
+function pickFiles(accept, multiple, cb) {
+  const f = $("filePick"); f.accept = accept; f.multiple = multiple; f.value = "";
+  f.onchange = () => f.files.length && cb([...f.files]); f.click();
+}
+async function imageRgb(file) {
+  const url = URL.createObjectURL(file), im = await loadImg(url); URL.revokeObjectURL(url);
+  if (!im) throw new Error(file.name + " is not an image");
+  const w = im.naturalWidth, hh = im.naturalHeight;
+  if (w > 128 || hh > 128) throw new Error(`${file.name}: markers can be at most 128×128 pixels`);
+  const c = document.createElement("canvas"); c.width = w; c.height = hh; const ctx = c.getContext("2d"); ctx.drawImage(im, 0, 0);
+  const d = ctx.getImageData(0, 0, w, hh).data, rgb = new Uint8Array(w * hh * 3);
+  for (let i = 0; i < w * hh; i++) { rgb[3 * i] = d[4 * i]; rgb[3 * i + 1] = d[4 * i + 1]; rgb[3 * i + 2] = d[4 * i + 2]; }
+  return { w, h: hh, rgb };
+}
+async function markerFromFile(i, file, pos) {
   try {
-    await api("/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cfg) });
-    setDirty(false); msg("Configuration saved"); $("jsonText").value = JSON.stringify(cfg, null, 1);
-  } catch (e) { msg("Save failed: " + e.message, false); }
-};
-$("btnJson").onclick = () => {
-  try { cfg = normalizeConfig(JSON.parse($("jsonText").value), cfg.numbers.map((n) => n.name)); setDirty(); fillForm(); draw(); msg("JSON applied - save to store it"); }
-  catch (e) { msg("Invalid JSON: " + e.message, false); }
-};
-$("btnTake").onclick = async () => {
-  try { await api("/trigger", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); msg("Reading started"); setTimeout(refreshStatus, 500); }
-  catch (e) { msg(e.message, false); }
-};
+    const { w, h: hh, rgb } = await imageRgb(file);
+    const old = S.markers[i], p = pos || (old ? { x: old.x, y: old.y } : { x: 0, y: 0 });
+    edit(() => { setMarker(i, { x: p.x, y: p.y, w, h: hh }, rgb); S.sel = { kind: "marker", i }; });
+    if (!pos) toast(`Marker ${i + 1} loaded. Drag it to its place on the picture.`);
+  } catch (e) { toast(e.message, true); }
+}
+const b64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+function downloadBackup() {
+  const data = { format: "aiote-esphome-backup", version: 1, config: S.cfg,
+    markers: S.markers.map((m) => m && { x: m.x, y: m.y, w: m.w, h: m.h, rgb: b64(m.rgb) }) };
+  const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" })),
+    download: `meter-reader-backup-${new Date().toISOString().slice(0, 10)}.json` });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function restoreBackup(file) {
+  try {
+    const d = JSON.parse(await file.text());
+    if (d.format !== "aiote-esphome-backup") throw new Error("Not a backup of this firmware");
+    const c = normalize(d.config, S.cfg.numbers.map((n) => n.name));
+    edit(() => {
+      S.cfg = c; rotationChanged(); S.markersStale = false;
+      S.markers = (d.markers || [null, null]).slice(0, 2).map((m) => m && { x: m.x, y: m.y, w: m.w, h: m.h, rgb: unb64(m.rgb), changed: true });
+      while (S.markers.length < 2) S.markers.push(null);
+    });
+    toast("Backup loaded. Check it, then save.");
+  } catch (e) { toast("Restore failed: " + e.message, true); }
+}
 
-// ---- config.ini import (format of the original firmware) ----
-$("btnImport").onclick = () => {
-  const text = $("iniText").value;
-  let section = "", refIdx = 0;
-  const names = cfg.numbers.map((n) => n.name);
-  const getNum = (name) => {
-    let n = cfg.numbers.find((x) => x.name === name);
-    if (!n) { n = cfg.numbers[0]; msg(`Meter '${name}' is not declared in YAML, using '${n.name}'`, false); }
-    return n;
-  };
-  const touched = new Set();
+function dropzone() {
+  const dz = h("div", { class: "dropzone" },
+    h("div", {}, "Drop ", h("b", {}, "config.ini"), " together with ", h("b", {}, "ref0.jpg"), " and ", h("b", {}, "ref1.jpg"), " here"),
+    h("div", { class: "row", style: "justify-content:center;margin-top:8px" },
+      h("button", { class: "btn small", onclick: () => pickFiles(".ini,image/*", true, importFiles) }, "Choose files…")),
+    h("div", { class: "small", style: "margin-top:6px" }, "Takes rotation, alignment, markers, digits, dials and reading options. The files are read in the browser."));
+  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+  dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); importFiles([...e.dataTransfer.files]); });
+  return dz;
+}
+async function importFiles(files) {
+  const ini = files.find((f) => /\.ini$/i.test(f.name));
+  if (!ini) return toast("config.ini is missing", true);
+  const c = structuredClone(S.cfg), refs = [], warn = [];
+  parseIni(await ini.text(), c, refs, warn);
+  edit(() => { S.cfg = c; rotationChanged(); S.markersStale = false; });
+  const missing = [];
+  for (let i = 0; i < refs.length && i < 2; i++) {
+    const base = refs[i].file.split("/").pop().toLowerCase(), f = files.find((x) => x.name.toLowerCase() === base);
+    if (f) await markerFromFile(i, f, refs[i]); else missing.push(base);
+  }
+  toast("config.ini imported" + (missing.length ? `. Load ${missing.join(" and ")} too (Markers step).` : ". Check the steps, then save.") + (warn.length ? " " + warn.join(" ") : ""), missing.length > 0);
+}
+function parseIni(text, cfg, refs, warn) {
+  let section = "";
+  const names = cfg.numbers.map((n) => n.name), touched = new Set();
   const bool = (v) => /^(true|1|yes)$/i.test(v.trim());
+  const getNum = (name) => {
+    const n = cfg.numbers.find((x) => x.name === name);
+    if (!n && !warn.includes(name)) warn.push(`Meter '${name}' is not in the YAML, '${cfg.numbers[0].name}' is used.`);
+    return n || cfg.numbers[0];
+  };
   for (let line of text.split(/\r?\n/)) {
     line = line.trim();
     if (!line || line.startsWith(";")) { if (/^;\[/.test(line)) section = "disabled"; continue; }
@@ -503,73 +1066,319 @@ $("btnImport").onclick = () => {
         else if (k === "alignmentalgo") cfg.alignment.algorithm = { highaccuracy: "high_accuracy", fast: "fast", off: "off" }[v.toLowerCase()] || "default";
       } else {
         const p = line.split(/\s+/);
-        if (p.length === 3 && refIdx < 2) {
-          importedRefs[refIdx] = [parseInt(p[1]), parseInt(p[2])];
-          refIdx++;
-        }
+        if (p.length === 3) refs.push({ file: p[0], x: parseInt(p[1]), y: parseInt(p[2]) });
       }
-    } else if (section === "digits" || section === "analog") {
+    } else if ((section === "digits" || section === "analog") && !kv) {
       const p = line.split(/\s+/);
-      if (!kv && p.length >= 5) {
-        const dot = p[0].indexOf(".");
-        const n = getNum(dot >= 0 ? p[0].substring(0, dot) : names[0]);
-        const kind = section === "digits" ? "digits" : "analogs";
-        if (!touched.has(n.name + kind)) { n[kind] = []; touched.add(n.name + kind); }
-        const roi = { x: +p[1], y: +p[2], w: +p[3], h: +p[4] };
-        if (kind === "analogs") roi.ccw = p.length >= 6 && bool(p[5]);
-        n[kind].push(roi);
-      }
+      if (p.length < 5) continue;
+      const dot = p[0].indexOf("."), n = getNum(dot >= 0 ? p[0].substring(0, dot) : names[0]);
+      const kind = section === "digits" ? "digits" : "analogs";
+      if (!touched.has(n.name + kind)) { n[kind] = []; touched.add(n.name + kind); }
+      const roi = { x: +p[1], y: +p[2], w: +p[3], h: +p[4] };
+      if (kind === "analogs") roi.ccw = p.length >= 6 && bool(p[5]);
+      n[kind].push(roi);
     } else if (section === "postprocessing" && kv) {
-      const key = kv[1], v = kv[2];
-      const dot = key.indexOf(".");
+      const key = kv[1], v = kv[2], dot = key.indexOf(".");
       if (dot < 0) {
         if (/^prevalueagestartup$/i.test(key)) cfg.previous_value_max_age = parseInt(v);
-        if (/^prevalueuse$/i.test(key)) cfg.numbers.forEach((n) => n.use_previous_value = bool(v));
+        if (/^prevalueuse$/i.test(key)) cfg.numbers.forEach((n) => (n.use_previous_value = bool(v)));
         continue;
       }
       const n = getNum(key.substring(0, dot)), k = key.substring(dot + 1).toLowerCase();
       const map = {
         decimalshift: ["decimal_shift", parseInt], analogdigittransitionstart: ["analog_to_digit_transition_start", parseFloat],
-        continuouslastdigit: ["continuous_last_digit", bool],
-        changeratethreshold: ["change_rate_threshold", parseInt], allownegativerates: ["allow_negative_rates", bool],
-        extendedresolution: ["extended_resolution", bool], ignoreleadingnan: ["ignore_leading_nan", bool],
-        checkdigitincreaseconsistency: ["check_digit_increase_consistency", bool],
-        maxratetype: ["max_rate_type", (x) => /ratechange/i.test(x) ? "rate" : "absolute"],
+        continuouslastdigit: ["continuous_last_digit", bool], changeratethreshold: ["change_rate_threshold", parseInt],
+        allownegativerates: ["allow_negative_rates", bool], extendedresolution: ["extended_resolution", bool],
+        ignoreleadingnan: ["ignore_leading_nan", bool], checkdigitincreaseconsistency: ["check_digit_increase_consistency", bool],
+        maxratetype: ["max_rate_type", (x) => (/ratechange/i.test(x) ? "rate" : "absolute")],
       };
       if (k === "maxratevalue") { n.max_rate = parseFloat(v); n.use_max_rate = true; }
       else if (map[k]) n[map[k][0]] = map[k][1](v);
     }
   }
-  setDirty(); fillForm(); draw();
-  if (importedRefs[0]) {
-    $("upIdx").value = "0"; $("upIdx").onchange();
-    msg("Imported. Save the configuration, then upload the marker images " +
-        importedRefs.map((r, i) => r ? `ref${i}.jpg (at ${r[0]},${r[1]})` : "").filter(Boolean).join(" and "));
-  }
-};
-$("upIdx").onchange = () => {
-  const r = importedRefs[parseInt($("upIdx").value)];
-  if (r) { $("upX").value = r[0]; $("upY").value = r[1]; }
-};
-
-function loadImage() {
-  const url = PREFIX + ($("showRaw").checked ? "/raw.jpg" : "/image.jpg") + "?t=" + Date.now();
-  const im = new Image();
-  im.onload = () => { img = im; imgLoaded = true; draw(); };
-  im.onerror = () => { draw(); };
-  im.src = url;
 }
 
-async function refreshStatus() {
+// ---------------------------------------------------------------- polling
+async function loadImages() {
+  const t = Date.now();
+  const [raw, aligned] = await Promise.all([loadImg(`${PREFIX}/raw.jpg?t=${t}`), loadImg(`${PREFIX}/image.jpg?t=${t}`)]);
+  S.raw = raw; S.aligned = aligned;
+  renderReference(); renderAll();
+}
+async function poll() {
+  clearTimeout(poll.t);
   try {
-    status = await (await api("/status")).json();
-    if (status.rounds !== lastRounds) { lastRounds = status.rounds; loadImage(); }
-    renderStatus();
-  } catch (e) { $("status").textContent = "offline"; }
+    S.status = await (await api("/status")).json();
+    const p = $("pill"), busy = S.status.busy;
+    p.className = "pill" + (busy ? " busy" : S.status.status === "failed" ? " failed" : "");
+    p.textContent = busy ? S.status.status + "…" : S.status.error ? "Error: " + S.status.error : "Ready";
+    $("btnRead").disabled = busy;
+    if (S.status.rounds !== S.rounds) {
+      if (S.rounds >= 0) S.lastSeen = Date.now();
+      S.rounds = S.status.rounds; await loadImages();
+    } else if (!drag) renderOverview();
+    if (S.page === "setup" && S.step !== "reading" && !drag) renderSteps();
+    if (S.page === "device" && !D.busy && !D.netDirty && Date.now() - (D.at || 0) > 9000) { D.at = Date.now(); loadDevice(); }
+  } catch (e) {
+    $("pill").className = "pill offline"; $("pill").textContent = "Offline";
+  }
+  poll.t = setTimeout(poll, document.hidden ? 15000 : S.status && S.status.busy ? 1000 : 3000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+// ---------------------------------------------------------------- models: checked and prepared here, the device only stores them
+const MODEL_OPS = { 0: "ADD", 1: "AVERAGE_POOL_2D", 3: "CONV_2D", 6: "DEQUANTIZE", 9: "FULLY_CONNECTED", 17: "MAX_POOL_2D",
+  18: "MUL", 19: "RELU", 22: "RESHAPE", 25: "SOFTMAX", 98: "LEAKY_RELU", 114: "QUANTIZE" };
+const MODEL_TYPES = { 1: "analog", 2: "analog100", 3: "digit", 4: "digit_hybrid10", 5: "digit100" };
+// Reads what the firmware needs from a .tflite flatbuffer and checks it; throws a readable error.
+function inspectModel(buf) {
+  const v = new DataView(buf), n = buf.byteLength;
+  const fail = (m) => { throw new Error(m); };
+  if (n < 16 || String.fromCharCode(...new Uint8Array(buf, 4, 4)) !== "TFL3") fail("not a TensorFlow Lite model");
+  const u32 = (o) => { if (o < 0 || o + 4 > n) fail("damaged model file"); return v.getUint32(o, true); };
+  const table = (o) => { const t = o, vt = t - v.getInt32(t, true); return { t, vt, vs: v.getUint16(vt, true) }; };
+  const field = (tb, i) => { const f = 4 + 2 * i; return f < tb.vs ? v.getUint16(tb.vt + f, true) : 0; };
+  const ref = (tb, i) => { const f = field(tb, i); return f ? tb.t + f + u32(tb.t + f) : 0; };   // table/vector offset
+  const vec = (o) => (o ? { len: u32(o), at: o + 4 } : { len: 0, at: 0 });
+  const tables = (o) => { const x = vec(o); return Array.from({ length: x.len }, (_, k) => table(x.at + 4 * k + u32(x.at + 4 * k))); };
+  const ints = (o) => { const x = vec(o); return Array.from({ length: x.len }, (_, k) => v.getInt32(x.at + 4 * k, true)); };
+  const scalar = (tb, i, get, def) => { const f = field(tb, i); return f ? get(tb.t + f) : def; };
+  const model = table(u32(0));
+  const version = scalar(model, 0, (o) => v.getUint32(o, true), 0);
+  if (version !== 3) fail(`unsupported schema version ${version}`);
+  const ops = tables(ref(model, 1)).map((oc) => Math.max(scalar(oc, 0, (o) => v.getInt8(o), 0), scalar(oc, 3, (o) => v.getInt32(o, true), 0)));
+  const unsupported = [...new Set(ops.filter((c) => !(c in MODEL_OPS)))];
+  if (unsupported.length) fail(`uses operators the firmware does not include (${unsupported.join(", ")})`);
+  const sg = tables(ref(model, 2))[0] || fail("no subgraph");
+  const tensors = tables(ref(sg, 0));
+  const shape = (idx) => ints(ref(tensors[idx] || fail("damaged model file"), 0));
+  const inShape = shape(ints(ref(sg, 1))[0]), outShape = shape(ints(ref(sg, 2))[0]);
+  if (inShape.length < 4) fail("unexpected input shape");
+  const [, height, width, channels] = inShape, outputs = outShape[1] || 0;
+  if (channels !== 3) fail(`the input must be RGB (has ${channels} channels)`);
+  const type = { 2: 1, 10: 4, 11: 3, 100: width === 32 && height === 32 ? 2 : 5 }[outputs];
+  if (!type) fail(`${outputs} outputs: not a digit or dial model`);
+  return { width, height, channels, outputs, type, typeName: MODEL_TYPES[type], slot: type <= 2 ? 1 : 0,
+    ops: [...new Set(ops)].map((c) => MODEL_OPS[c]) };
+}
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
+function crc32(bytes) { let c = 0xffffffff; for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+// 64 byte header (ModelHeader of model_store.h) + model
+function modelUpload(buf, info, name) {
+  const out = new Uint8Array(64 + buf.byteLength), v = new DataView(out.buffer), model = new Uint8Array(buf);
+  out.set([65, 73, 77, 68]);                       // "AIMD"
+  v.setUint16(4, 1, true); out[6] = info.slot; out[7] = info.type;
+  v.setUint32(8, buf.byteLength, true); v.setUint32(12, crc32(model), true);
+  [info.width, info.height, info.channels, info.outputs].forEach((x, i) => v.setUint16(16 + 2 * i, x, true));
+  out.set(new TextEncoder().encode(name).slice(0, 39), 24);
+  out.set(model, 64);
+  return out;
+}
+const MODEL_SOURCE = "https://raw.githubusercontent.com/jomjol/AI-on-the-edge-device/main/sd-card/config/";
+const MODEL_CATALOG = [
+  // [file, slot, description]
+  ["dig-cont_0900_s3_q.tflite", 0, "continuous, recommended"], ["dig-cont_0810_s3_q.tflite", 0, "continuous"],
+  ["dig-cont_0800_s3_q.tflite", 0, "continuous"], ["dig-cont_0712_s3_q.tflite", 0, "continuous"],
+  ["dig-cont_0700_s3_q.tflite", 0, "continuous"], ["dig-class100-0182-s2_q.tflite", 0, "100 classes"],
+  ["dig-class100-0180-s2-q.tflite", 0, "100 classes"], ["dig-class100-0173-s2-q.tflite", 0, "100 classes"],
+  ["dig-class11_1910_s2_q.tflite", 0, "0–9 and N"], ["dig-class11_1900_s2_q.tflite", 0, "0–9 and N"],
+  ["dig-class11_1701_s2.tflite", 0, "0–9 and N, large"],
+  ["ana-cont_1500_s2_q.tflite", 1, "recommended"], ["ana-cont_1400_s2_q.tflite", 1, ""], ["ana-cont_1300_s2.tflite", 1, "not quantized, large"],
+];
+const SLOT_KEY = ["digit", "analog"], SLOT_NAME = ["Digit model", "Dial model"];
+const kb = (n) => (n / 1024).toFixed(0) + " kB";
+const D = { info: null, pick: [null, null], busy: false, net: null, netErr: {}, confirmReset: -1 };
+
+async function loadDevice() {
+  try { D.info = await (await api("/device")).json(); } catch (e) { D.info = null; toast("Device info: " + e.message, true); }
+  if (D.info && !D.net) D.net = JSON.parse(JSON.stringify(D.info.network.settings));
+  renderDevice();
+}
+async function chooseModel(slot, value) {
+  D.pick[slot] = null; renderDevice();
+  if (!value) return;
+  const load = async (name, buf) => {
+    try { const info = inspectModel(buf);
+      const err = info.slot !== slot ? `This is a ${info.slot ? "dial" : "digit"} model` :
+        buf.byteLength > D.info.models[SLOT_KEY[slot]].capacity ? `Too large: ${kb(buf.byteLength)}, at most ${kb(D.info.models[SLOT_KEY[slot]].capacity)} fit` : "";
+      D.pick[slot] = { name, buf, info, err };
+    } catch (e) { D.pick[slot] = { name, err: `${name}: ${e.message}` }; }
+    renderDevice();
+  };
+  if (value === "@file") return pickFiles(".tflite", false, async ([f]) => load(f.name, await f.arrayBuffer()));
+  D.pick[slot] = { name: value, loading: true }; renderDevice();
+  try {
+    const r = await fetch(MODEL_SOURCE + value);
+    if (!r.ok) throw new Error(r.status + " " + r.statusText);
+    await load(value, await r.arrayBuffer());
+  } catch (e) { D.pick[slot] = { name: value, err: `Download failed (${e.message}). Download the file and choose it with "File on this computer".` }; renderDevice(); }
+}
+function uploadModel(slot) {
+  const p = D.pick[slot], body = modelUpload(p.buf, p.info, p.name);
+  D.busy = true; p.progress = 0; renderDevice();
+  const x = new XMLHttpRequest();
+  x.open("POST", `${PREFIX}/model/${SLOT_KEY[slot]}`);
+  x.setRequestHeader("Content-Type", "application/octet-stream");
+  x.upload.onprogress = (e) => { p.progress = e.loaded / e.total; const bar = document.querySelector(`#mp${slot} > div`); if (bar) bar.style.width = (p.progress * 100).toFixed(0) + "%"; };
+  x.onloadend = async () => {
+    D.busy = false;
+    if (x.status === 200) {
+      D.pick[slot] = null; toast(`${p.name} stored. Reading the meter with it…`);
+      setTimeout(() => api("/trigger", { json: {} }).then(() => setTimeout(poll, 300)).catch(() => {}), 1500);
+    } else toast(`Upload failed: ${x.responseText || x.statusText || "no connection"}`, true);
+    await loadDevice();
+  };
+  x.send(body);
+}
+async function resetModel(slot) {
+  if (D.confirmReset !== slot) { D.confirmReset = slot; renderDevice(); return; }
+  D.confirmReset = -1;
+  try { await api(`/model/${SLOT_KEY[slot]}/delete`, { json: {} }); toast("The built-in model is used again"); }
+  catch (e) { toast(e.message, true); }
+  setTimeout(loadDevice, 800);
+}
+function modelSlot(slot) {
+  const m = D.info.models, o = m[SLOT_KEY[slot]], p = D.pick[slot], up = o.uploaded, bi = o.builtin;
+  const inUse = o.active === "uploaded" ? up && up.name : o.active === "built-in" ? bi && bi.name : null;
+  return h("div", { class: "stack" },
+    h("div", { class: "card-head" }, h("h2", {}, SLOT_NAME[slot]), h("span", { class: "badge" + (o.active === "uploaded" ? " ok" : "") }, o.active === "none" ? "none" : o.active)),
+    h("div", { class: "kv" },
+      h("span", {}, "In use"), h("span", {}, inUse || "—"),
+      up && [h("span", {}, "Uploaded"), h("span", {}, `${up.type}, ${up.input_width}×${up.input_height}, ${kb(up.size)}`)],
+      bi && [h("span", {}, "Built in"), h("span", {}, `${bi.name}, ${kb(bi.size)}`)],
+      m.storage !== "none" && [h("span", {}, "Space"), h("span", {}, `up to ${kb(o.capacity)}`)]),
+    m.storage !== "none" && field("Replace with", "Checked here before the upload", h("select", { disabled: D.busy, onchange: (e) => chooseModel(slot, e.target.value) },
+      h("option", { value: "" }, "Choose…"),
+      h("optgroup", { label: "Models of AI-on-the-edge (GitHub)" }, MODEL_CATALOG.filter((c) => c[1] === slot).map(([f, , d]) =>
+        h("option", { value: f, selected: p && p.name === f }, f.replace(".tflite", "") + (d ? ` – ${d}` : "")))),
+      h("option", { value: "@file" }, "File on this computer…"))),
+    p && p.loading && h("div", { class: "msg" }, `Downloading ${p.name}…`),
+    p && p.err && h("div", { class: "msg err" }, p.err),
+    p && p.info && !p.err && h("div", { class: "msg" }, h("b", {}, p.name), ` – ${p.info.typeName}, input ${p.info.width}×${p.info.height}, ${p.info.outputs} outputs, ${kb(p.buf.byteLength)}`,
+      S.expert && h("div", { class: "vals" }, "Operators: " + p.info.ops.join(", ") + " · CRC-32 " + crc32(new Uint8Array(p.buf)).toString(16).padStart(8, "0"))),
+    p && p.progress !== undefined && h("div", { class: "progress", id: "mp" + slot }, h("div", { style: `width:${(p.progress * 100).toFixed(0)}%` })),
+    ((p && p.info && !p.err) || up) && h("div", { class: "row" },
+      p && p.info && !p.err && h("button", { class: "btn primary small", disabled: D.busy || m.busy, title: m.busy ? "Wait until the reading is done" : "",
+        onclick: () => uploadModel(slot) }, "Upload to device"),
+      up && h("button", { class: "btn small" + (D.confirmReset === slot ? " primary" : ""), disabled: D.busy, onclick: () => resetModel(slot) },
+        D.confirmReset === slot ? "Click again to confirm" : "Use built-in model")));
+}
+function renderModels() {
+  const m = D.info.models;
+  return [h("div", { class: "card-head" }, h("h2", {}, "Models"), h("span", { class: "spacer" }),
+      h("span", { class: "muted small" }, { flash: "stored in flash", sd_card: "stored on the SD card", none: "" }[m.storage])),
+    m.storage === "none" && h("div", { class: "msg warn" }, "Model upload is not available" + (m.error ? `: ${m.error}.` : ".") + " See the README (partition table / model_storage)."),
+    modelSlot(0), h("hr", { class: "sep" }), modelSlot(1)];
 }
 
-setInterval(() => { if ($("autoRefresh").checked) refreshStatus(); }, 2000);
-loadConfig().then(() => { loadImage(); }).catch((e) => msg("Loading failed: " + e.message, false));
+// ---------------------------------------------------------------- network and time
+const ip4 = (s) => { const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s || ""); return m && m.slice(1).every((x) => +x < 256) ? m.slice(1).reduce((a, x) => a * 256 + +x, 0) : null; };
+function checkNet(n) {
+  const e = {}, need = n.mode === "static" || n.fallback, ip = ip4(n.ip), mask = ip4(n.subnet), gw = ip4(n.gateway);
+  if (need) {
+    if (!ip) e.ip = "Not a valid address";
+    if (mask === null || mask === 0 || ((~mask >>> 0) & ((~mask >>> 0) + 1)) !== 0) e.subnet = "Not a valid subnet mask";
+    if (n.gateway && gw === null) e.gateway = "Not a valid address";
+    else if (n.gateway && ip && !e.subnet && (((ip ^ gw) & mask) >>> 0) !== 0) e.gateway = "Not in the subnet of the address";
+  }
+  for (const k of ["dns1", "dns2"]) if (n[k] && ip4(n[k]) === null) e[k] = "Not a valid address";
+  n.ntp.forEach((s, i) => { if (s && !/^[A-Za-z0-9.-]+$/.test(s)) e["ntp" + i] = "Not a valid server name"; });
+  return e;
+}
+function netInput(key, placeholder, after) {
+  const n = D.net;
+  return h("input", { type: "text", value: n[key] || "", placeholder: placeholder || "", class: D.netErr[key] ? "bad" : "", title: D.netErr[key] || "", spellcheck: "false",
+    oninput: (e) => { n[key] = e.target.value.trim(); D.netDirty = true; after && after(); },
+    onchange: () => { D.netErr = checkNet(n); renderDevice(); } });
+}
+async function saveNet() {
+  const n = D.net; n.ntp = n.ntp.filter(Boolean);
+  D.netErr = checkNet(n);
+  if (Object.keys(D.netErr).length) { renderDevice(); toast("Please correct the marked fields", true); return; }
+  const cur = D.info.network.current.ip, moves = n.mode === "static" && n.ip !== cur;
+  try {
+    await api("/network", { json: n }); D.netDirty = false; toast("Network settings stored");
+    if (moves) { D.moved = n.ip; renderDevice(); return; }
+  } catch (e) { toast(e.message, true); }
+  setTimeout(loadDevice, 2500);
+}
+function renderNetwork() {
+  const net = D.info.network, cur = net.current, t = net.time, n = D.net;
+  const src = { dhcp: ["DHCP", "ok"], static: ["static", "ok"], fallback: ["fallback address", "warn"], none: ["no address", "err"] }[cur.source] || [cur.source, ""];
+  const ntpPh = n.ntp.length ? [] : t.servers;
+  const ntp = Array.from({ length: t.max_servers || 1 }, (_, i) => n.ntp[i] || "");
+  const devTime = t.valid ? new Date(t.now * 1000).toLocaleString() : "not set";
+  return [
+    h("div", { class: "card-head" }, h("h2", {}, "Network"), h("span", { class: "spacer" }), h("span", { class: "badge " + src[1] }, src[0])),
+    h("div", { class: "kv" }, h("span", {}, "Address"), h("span", {}, `${cur.ip} / ${cur.subnet}`), h("span", {}, "Gateway"), h("span", {}, cur.gateway),
+      h("span", {}, "DNS"), h("span", {}, (cur.dns || []).join(", ") || "—"), S.expert && [h("span", {}, "Interface"), h("span", {}, `${cur.interface}, link ${cur.link ? "up" : "down"}`)]),
+    D.moved && h("div", { class: "msg warn" }, "The device changes its address now. Continue at ", h("a", { href: `http://${D.moved}${PREFIX}` }, `http://${D.moved}${PREFIX}`)),
+    field("Address", null, h("div", { class: "seg" }, [["dhcp", "DHCP"], ["static", "Static"]].map(([v, l]) =>
+      h("button", { "aria-pressed": String(n.mode === v), onclick: () => { n.mode = v; D.netDirty = true; D.netErr = checkNet(n); renderDevice(); } }, l)))),
+    n.mode === "dhcp" && field("Fixed address without DHCP", "Used when no DHCP server answers", h("input", { type: "checkbox", checked: n.fallback,
+      onchange: (e) => { n.fallback = e.target.checked; D.netDirty = true; D.netErr = checkNet(n); renderDevice(); } })),
+    n.mode === "dhcp" && n.fallback && field("Wait for DHCP (s)", null, h("input", { type: "number", min: 5, max: 40, value: n.fallback_timeout,
+      onchange: (e) => { n.fallback_timeout = clamp(parseInt(e.target.value) || 20, 5, 40); D.netDirty = true; } })),
+    (n.mode === "static" || n.fallback) && [
+      field(n.mode === "static" ? "IP address" : "Fixed IP address", D.netErr.ip, netInput("ip", "192.168.1.200")),
+      field("Subnet mask", D.netErr.subnet, netInput("subnet", "255.255.255.0")),
+      field("Gateway", D.netErr.gateway, netInput("gateway", "192.168.1.1"))],
+    (n.mode === "static" || n.fallback || n.dhcp_dns_override) && [
+      field("DNS server", D.netErr.dns1, netInput("dns1", n.gateway)), field("Second DNS server", D.netErr.dns2, netInput("dns2", "optional"))],
+    n.mode === "dhcp" && field("Own DNS servers with DHCP", "Instead of the ones from the DHCP server", h("input", { type: "checkbox", checked: n.dhcp_dns_override,
+      onchange: (e) => { n.dhcp_dns_override = e.target.checked; D.netDirty = true; renderDevice(); } })),
+    h("hr", { class: "sep" }),
+    h("div", { class: "card-head" }, h("h2", {}, "Time"), h("span", { class: "spacer" }), h("span", { class: "badge " + (t.valid ? "ok" : "warn") }, t.valid ? "synchronized" : "not set")),
+    h("div", { class: "kv" }, h("span", {}, "Device time"), h("span", {}, devTime)),
+    ntp.map((v, i) => field(i ? `NTP server ${i + 1}` : "NTP server", i === 0 ? D.netErr.ntp0 || (n.ntp.length ? null : "Empty: the servers of the firmware") : D.netErr["ntp" + i],
+      h("input", { type: "text", value: v, placeholder: ntpPh[i] || (i ? "optional" : "pool.ntp.org"), spellcheck: "false", class: D.netErr["ntp" + i] ? "bad" : "",
+        oninput: (e) => { const a = ntp.slice(); a[i] = e.target.value.trim(); n.ntp = a; D.netDirty = true; } }))),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary small", disabled: !D.netDirty, onclick: saveNet }, "Save network & time"),
+      D.netDirty && h("button", { class: "btn ghost small", onclick: () => { D.net = null; D.netDirty = false; D.netErr = {}; loadDevice(); } }, "Discard")),
+    n.mode === "static" && h("div", { class: "hint muted small" }, "A wrong static address makes the device unreachable; it can then only be reset by flashing over USB with the flash erased."),
+  ];
+}
+function renderDevice() {
+  if (S.page !== "device") return;
+  if (!D.info) { $("devModels").replaceChildren(h("div", { class: "muted" }, "Loading…")); $("devNetwork").replaceChildren(); return; }
+  // keep the focus in a text field while typing
+  const a = document.activeElement; if (a && a.tagName === "INPUT" && a.type === "text" && $("devNetwork").contains(a)) return;
+  $("devModels").replaceChildren(...renderModels().flat(Infinity).filter(Boolean));
+  $("devNetwork").replaceChildren(...renderNetwork().flat(Infinity).filter(Boolean));
+}
+
+// ---------------------------------------------------------------- wiring
+document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
+  S.page = b.dataset.page; S.sel = null;
+  document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  for (const pg of ["overview", "setup", "device"]) $("page-" + pg).hidden = S.page !== pg;
+  if (S.page === "device") { D.net = D.netDirty ? D.net : null; loadDevice(); }
+  renderAll();
+});
+$("ovSeg").querySelectorAll("button").forEach((b) => b.onclick = () => {
+  S.ovView = b.dataset.v; $("ovSeg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); drawOverview();
+});
+$("btnRead").onclick = async () => {
+  try { await api("/trigger", { json: {} }); $("btnRead").disabled = true; setTimeout(poll, 300); }
+  catch (e) { toast(e.message, true); }
+};
+$("expert").checked = S.expert;
+$("expert").onchange = (e) => {
+  S.expert = e.target.checked; localStorage.setItem("aiote.expert", S.expert ? "1" : "0");
+  if (!steps().some((st) => st[0] === S.step)) S.step = "picture";
+  renderOverview.key = null; renderAll();
+};
+$("btnSave").onclick = save;
+$("btnUndo").onclick = undo;
+$("btnDiscard").onclick = async () => { await loadFromDevice(); renderReference(); renderAll(); toast("Changes discarded"); };
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "z" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); undo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); if (S.dirty) save(); }
+});
+window.addEventListener("beforeunload", (e) => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+loadFromDevice().then(() => { renderAll(); poll(); }).catch((e) => { toast("Cannot reach the device: " + e.message, true); poll(); });
 </script>
 </body>
 </html>

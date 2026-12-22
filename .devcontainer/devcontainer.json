@@ -9,13 +9,29 @@
   "mounts": [
     // Toolchains and build caches survive container rebuilds
     "source=aiote-esphome-platformio,target=/home/vscode/.platformio,type=volume",
-    "source=aiote-esphome-data,target=/home/vscode/.esphome-data,type=volume"
+    "source=aiote-esphome-data,target=/home/vscode/.esphome-data,type=volume",
+    "source=aiote-esphome-cache,target=/home/vscode/.cache/esphome,type=volume"
   ],
-  // Uncomment to flash over USB from inside the container (Linux hosts):
-  // "runArgs": ["--device=/dev/ttyUSB0"],
-  "forwardPorts": [6052],
-  "portsAttributes": { "6052": { "label": "ESPHome dashboard", "onAutoForward": "notify" } },
-  "postCreateCommand": "sudo chown -R vscode: /home/vscode/.platformio /home/vscode/.esphome-data && esphome version",
+  // Flashing over USB and JTAG debugging (Linux hosts): uncomment to give the container the USB
+  // serial adapters (major 188) and raw USB devices (189, e.g. ESP-Prog for OpenOCD).
+  // "runArgs": [
+  //   "--device-cgroup-rule=c 188:* rmw",
+  //   "--device-cgroup-rule=c 189:* rmw",
+  //   "-v", "/dev/bus/usb:/dev/bus/usb",
+  //   "-v", "/dev/serial:/dev/serial"
+  // ],
+  // ESP32-CAM-MB only (CH340 = /dev/ttyUSB0; plug it in before the container starts, otherwise the
+  // container does not start): "runArgs": ["--device=/dev/ttyUSB0"],
+  "forwardPorts": [8080, 6052],
+  "portsAttributes": {
+    "8080": { "label": "Emulated device (QEMU) web server", "onAutoForward": "notify" },
+    "6052": { "label": "ESPHome dashboard", "onAutoForward": "notify" },
+    "1234": { "label": "QEMU GDB", "onAutoForward": "ignore" },
+    "3333": { "label": "OpenOCD GDB", "onAutoForward": "ignore" },
+    "4444": { "label": "OpenOCD telnet", "onAutoForward": "ignore" },
+    "6666": { "label": "OpenOCD TCL", "onAutoForward": "ignore" }
+  },
+  "postCreateCommand": "sudo chown -R vscode: /home/vscode/.platformio /home/vscode/.esphome-data /home/vscode/.cache/esphome && esphome version",
   "customizations": {
     "vscode": {
       "extensions": [

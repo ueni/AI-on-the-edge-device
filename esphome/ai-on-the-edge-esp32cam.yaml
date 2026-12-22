@@ -21,6 +21,8 @@ external_components:
 esp32:
   board: esp32cam
   cpu_frequency: 240MHz
+  # with a "models" partition for models uploaded in the web interface (first time: flash over USB)
+  partitions: partitions-4mb-models.csv
   framework:
     type: esp-idf
 
@@ -62,8 +64,15 @@ captive_portal:
 web_server:
   port: 80
 
-# Used for the rate calculation and the age of the previous value
+# Used for the rate calculation and the age of the previous value. The NTP servers can be
+# changed in the web interface (Device); Home Assistant serves as a second source.
 time:
+  - platform: sntp
+    id: sntp_time
+    servers:
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org
+      - 2.pool.ntp.org
   - platform: homeassistant
     id: ha_time
 
@@ -100,19 +109,28 @@ esp32_camera:
   jpeg_quality: 10
   vertical_flip: false
   horizontal_mirror: false
-  # Switch on the flash before taking the picture used for the reading
+  # Wait with the flash on before the picture (also adjustable in the web interface, expert mode)
   capture_delay: 2s
-  on_capture_start:
-    - light.turn_on:
-        id: flash_light
-        brightness: 50%
-  on_capture_end:
-    - light.turn_off: flash_light
 
 ai_on_the_edge:
   id: meter_reader
   camera_id: cam
+  # switched on for the picture; brightness adjustable in the web interface (expert mode)
+  flash_light: flash_light
+  flash_brightness: 50%
   update_interval: 5min
+  # Models uploaded in the web interface (Device) replace the built-in ones below.
+  # flash: "models" partition (see esp32: partitions), or sd_card: SD card slot (1-bit mode)
+  model_storage: flash
+  # Defaults of the network settings in the web interface: DHCP, and this address
+  # when no DHCP server answers within 20 s
+  network:
+    mode: dhcp
+    static_ip: 192.168.1.200
+    subnet: 255.255.255.0
+    gateway: 192.168.1.1
+    dns1: 192.168.1.1
+    dhcp_fallback: true
   digit_model:
     file: models/dig-cont_0900_s3_q.tflite
     good_threshold: 0.5

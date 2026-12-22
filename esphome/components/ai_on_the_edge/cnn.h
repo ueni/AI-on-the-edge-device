@@ -21,8 +21,25 @@ namespace esphome::ai_on_the_edge {
 class CnnModel {
  public:
   CnnModel(const uint8_t *model_data, size_t model_size, ModelType type, float good_threshold)
-      : model_data_(model_data), model_size_(model_size), type_(type), good_threshold_(good_threshold) {}
+      : model_data_(model_data),
+        model_size_(model_size),
+        configured_type_(type),
+        type_(type),
+        good_threshold_(good_threshold) {}
   ~CnnModel();
+
+  /// Use other model data (uploaded model, or back to the built-in one); the type is detected again.
+  void set_data(const uint8_t *model_data, size_t model_size, ModelType type) {
+    this->unload();
+    this->model_data_ = model_data;
+    this->model_size_ = model_size;
+    this->configured_type_ = type;
+    this->type_ = type;
+    this->input_width_ = this->input_height_ = 0;
+    this->arena_used_ = 0;
+  }
+  const uint8_t *data() const { return this->model_data_; }
+  size_t size() const { return this->model_size_; }
 
   /// Load the model into the (shared) tensor arena and detect type and input size.
   bool load(uint8_t *arena, size_t arena_size);
@@ -47,6 +64,7 @@ class CnnModel {
 
   const uint8_t *model_data_;
   size_t model_size_;
+  ModelType configured_type_;
   ModelType type_;
   float good_threshold_;
 

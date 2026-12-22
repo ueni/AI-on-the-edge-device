@@ -1,0 +1,131 @@
+# Emulation of the ESPHome firmware in Espressif QEMU, to try out the web interface without
+# hardware. The camera is simulated with the pictures in images/, the network is the emulated
+# OpenCores Ethernet of QEMU.
+#
+#   ./run-qemu.sh            then open http://localhost:8080/aiote
+#
+# Not meant for real devices.
+esphome:
+  name: aiote-qemu
+  friendly_name: AI-on-the-edge (QEMU)
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+
+esp32:
+  board: esp32dev
+  flash_size: 4MB
+  partitions: ../partitions-4mb-models.csv
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      # QEMU: no hardware random generator / RTC crystal; keep the console simple
+      CONFIG_ESP_CONSOLE_UART_DEFAULT: y
+
+psram:
+  mode: quad
+  speed: 40MHz
+
+logger:
+  level: DEBUG
+
+ethernet:
+  type: OPENETH
+  # QEMU user networking (slirp): the guest gets 10.0.2.15 by DHCP
+
+web_server:
+  port: 80
+  version: 3
+
+# QEMU user networking forwards NTP to the host's network
+time:
+  - platform: sntp
+    id: sntp_time
+
+sim_camera:
+  id: cam
+  name: Simulated camera
+  images:
+    - images/meter-1.jpg
+    - images/meter-2.jpg   # shifted by (6, -4) and rotated by 1° -> exercises the alignment
+
+ai_on_the_edge:
+  id: meter_reader
+  camera_id: cam
+  update_interval: 2min
+  # The emulated CPU is slow: allow more time and memory than on hardware
+  image_timeout: 60s
+  model_storage: flash
+  # QEMU user networking: 10.0.2.15 is the address the port forwarding of run-qemu.sh expects
+  network:
+    static_ip: 10.0.2.15
+    gateway: 10.0.2.2
+    dns1: 10.0.2.3
+  digit_model:
+    file: ../models/dig-cont_0900_s3_q.tflite
+  analog_model:
+    file: ../models/ana-cont_1500_s2_q.tflite
+  meters:
+    - id: main_meter
+      name: main
+  # Demo setup for images/meter-1.jpg (the reference picture of the original firmware)
+  default_markers:
+    - file: images/marker0.jpg
+      x: 119
+      y: 273
+    - file: images/marker1.jpg
+      x: 456
+      y: 138
+  default_config: |
+    {
+      "rotation": 0,
+      "alignment": {"algorithm": "default", "search_x": 20, "search_y": 20},
+      "previous_value_max_age": 720,
+      "numbers": [{
+        "name": "main",
+        "digits": [
+          {"x": 309, "y": 128, "w": 30, "h": 54},
+          {"x": 358, "y": 128, "w": 30, "h": 54},
+          {"x": 406, "y": 128, "w": 30, "h": 54}
+        ],
+        "analogs": [
+          {"x": 447, "y": 232, "w": 92, "h": 92},
+          {"x": 394, "y": 334, "w": 92, "h": 92},
+          {"x": 298, "y": 376, "w": 92, "h": 92},
+          {"x": 170, "y": 330, "w": 92, "h": 92}
+        ],
+        "decimal_shift": 0,
+        "analog_to_digit_transition_start": 9.2,
+        "change_rate_threshold": 2,
+        "allow_negative_rates": true,
+        "max_rate": 0.05
+      }]
+    }
+
+sensor:
+  - platform: ai_on_the_edge
+    meter_id: main_meter
+    value:
+      name: Value
+  - platform: ai_on_the_edge
+    duration:
+      name: Processing time
+
+text_sensor:
+  - platform: ai_on_the_edge
+    meter_id: main_meter
+    raw:
+      name: Raw value
+    error:
+      name: Error
+  - platform: ai_on_the_edge
+    status:
+      name: Status
+
+button:
+  - platform: template
+    name: Read meter now
+    on_press:
+      - ai_on_the_edge.trigger: meter_reader

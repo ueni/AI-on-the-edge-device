@@ -472,9 +472,11 @@ NumberResult NumberEvaluator::evaluate(ModelType digit_type, const std::vector<R
 
     if (this->config.use_max_rate && value != pre) {
       double rate_difference;
-      if (this->config.max_rate_type == RateType::RATE_CHANGE) {
+      if (this->config.max_rate_type == RateType::RATE_CHANGE && res.rate_valid) {
         rate_difference = res.rate;
       } else {
+        // also for RATE_CHANGE without a valid rate (no time passed, clock not set or jumped):
+        // check the absolute change instead of letting any value through
         rate_difference = value - pre;
       }
       if (fabs(rate_difference) > fabs(this->config.max_rate)) {

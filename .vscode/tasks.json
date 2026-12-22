@@ -1,0 +1,232 @@
+{
+  // Tasks for the ESPHome port (run inside the dev container: Terminal > Run Task).
+  // Hardware config: esphome/ai-on-the-edge-esp32cam.yaml, emulation: esphome/sim/ai-on-the-edge-qemu.yaml
+  "version": "2.0.0",
+  "options": { "cwd": "${workspaceFolder}/esphome" },
+  "tasks": [
+    // ---------------------------------------------------------------- hardware
+    {
+      "label": "ESPHome: validate config",
+      "type": "shell",
+      "command": "esphome config ai-on-the-edge-esp32cam.yaml",
+      "problemMatcher": []
+    },
+    {
+      "label": "ESPHome: build firmware",
+      "type": "shell",
+      "command": "esphome compile ai-on-the-edge-esp32cam.yaml",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": {
+        "base": "$gcc",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^/COMPONENT_SRC_DIR/esphome/components/(ai_on_the_edge|sim_camera)/(.*?):(\\d+):(\\d+):\\s+(warning|error):\\s+(.*)$",
+          "file": 2, "line": 3, "column": 4, "severity": 5, "message": 6
+        }
+      }
+    },
+    {
+      "label": "ESPHome: flash via USB (serial)",
+      "detail": "First flash, or recovery. Needs the serial adapter passed into the container (see .devcontainer/README.md)",
+      "type": "shell",
+      "command": "esphome run ai-on-the-edge-esp32cam.yaml --device ${input:serialPort}",
+      "problemMatcher": []
+    },
+    // ESP32-CAM-MB (USB board with CH340, auto reset). If connecting fails: hold IO0 on the MB,
+    // press RST, release IO0, run the task again. The port must be passed into the container
+    // (runArgs in .devcontainer/devcontainer.json).
+    {
+      "label": "ESP32-CAM-MB: build, flash and show logs",
+      "detail": "esphome run over USB (CH340, usually /dev/ttyUSB0)",
+      "type": "shell",
+      "command": "test -e ${input:mbPort} || { echo 'Port ${input:mbPort} not found: plug in the ESP32-CAM-MB and pass it into the container (.devcontainer/README.md)'; exit 1; } && esphome run ai-on-the-edge-esp32cam.yaml --device ${input:mbPort}",
+      "problemMatcher": []
+    },
+    {
+      "label": "ESP32-CAM-MB: flash last build",
+      "detail": "Writes the last build without compiling (esphome upload)",
+      "type": "shell",
+      "command": "test -e ${input:mbPort} || { echo 'Port ${input:mbPort} not found'; exit 1; } && esphome upload ai-on-the-edge-esp32cam.yaml --device ${input:mbPort}",
+      "problemMatcher": []
+    },
+    {
+      "label": "ESP32-CAM-MB: flash factory image (safe speed)",
+      "detail": "esptool at 115200 baud: bootloader, partitions and app; for boards that fail at high speed",
+      "type": "shell",
+      "command": "test -e ${input:mbPort} || { echo 'Port ${input:mbPort} not found'; exit 1; } && python3 -m esptool --chip esp32 --port ${input:mbPort} --baud 115200 write-flash 0x0 \"$ESPHOME_DATA_DIR/build/watermeter/build/firmware.factory.bin\"",
+      "problemMatcher": []
+    },
+    {
+      "label": "ESP32-CAM-MB: erase flash",
+      "detail": "Erases everything, including WiFi and the settings of the web interface",
+      "type": "shell",
+      "command": "test -e ${input:mbPort} || { echo 'Port ${input:mbPort} not found'; exit 1; } && python3 -m esptool --chip esp32 --port ${input:mbPort} erase-flash",
+      "problemMatcher": []
+    },
+    {
+      "label": "ESPHome: flash over the air (OTA)",
+      "type": "shell",
+      "command": "esphome run ai-on-the-edge-esp32cam.yaml --device ${input:otaHost}",
+      "problemMatcher": []
+    },
+    {
+      "label": "ESPHome: logs (serial)",
+      "type": "shell",
+      "command": "esphome logs ai-on-the-edge-esp32cam.yaml --device ${input:serialPort}",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "ESPHome: logs (network)",
+      "type": "shell",
+      "command": "esphome logs ai-on-the-edge-esp32cam.yaml --device ${input:otaHost}",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "ESPHome: dashboard",
+      "detail": "http://localhost:6052",
+      "type": "shell",
+      "command": "esphome dashboard .",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    // ------------------------------------------------------------ JTAG (hardware debugging)
+    {
+      "label": "JTAG: start OpenOCD",
+      "detail": "ESP-Prog (or other FT2232 adapter) on GPIO12-15 of the ESP32-CAM",
+      "type": "shell",
+      "command": "openocd -f ${input:jtagBoard} -c 'set ESP_RTOS FreeRTOS'",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "openocd",
+        "pattern": { "regexp": "^__never__$" },
+        "background": {
+          "activesBegin": true,
+          "beginsPattern": "Open On-Chip Debugger",
+          "endsPattern": "Listening on port 3333 for gdb connections"
+        }
+      }
+    },
+    {
+      "label": "JTAG: flash firmware",
+      "detail": "Writes the last build (factory image) over JTAG and resets",
+      "type": "shell",
+      "command": "openocd -f ${input:jtagBoard} -c \"program_esp $ESPHOME_DATA_DIR/build/watermeter/build/firmware.factory.bin 0x0 verify reset exit\"",
+      "problemMatcher": []
+    },
+    {
+      "label": "JTAG: stop OpenOCD",
+      "type": "shell",
+      "command": "pkill -x openocd || true",
+      "presentation": { "reveal": "silent" },
+      "problemMatcher": []
+    },
+    // ---------------------------------------------------------------- emulation (QEMU)
+    {
+      "label": "Emulation: build",
+      "type": "shell",
+      "command": "esphome compile ai-on-the-edge-qemu.yaml",
+      "options": { "cwd": "${workspaceFolder}/esphome/sim" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Emulation: run",
+      "detail": "Build and start the firmware in QEMU; web interface on http://localhost:8080/aiote (quit: Ctrl-A X)",
+      "type": "shell",
+      "command": "./run-qemu.sh",
+      "options": { "cwd": "${workspaceFolder}/esphome/sim" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Emulation: run with erased flash",
+      "detail": "Forget the settings made in the web interface (back to the defaults from the YAML)",
+      "type": "shell",
+      "command": "./run-qemu.sh --reset",
+      "options": { "cwd": "${workspaceFolder}/esphome/sim" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Emulation: start for debugging",
+      "detail": "Used by the launch configuration: build, start QEMU halted, wait for GDB on :1234",
+      "type": "shell",
+      "command": "./run-qemu.sh --debug",
+      "options": { "cwd": "${workspaceFolder}/esphome/sim" },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "qemu",
+        "pattern": { "regexp": "^__never__$" },
+        "background": {
+          "activesBegin": true,
+          "beginsPattern": "^INFO ",
+          "endsPattern": "Waiting for GDB"
+        }
+      }
+    },
+    {
+      "label": "Emulation: stop",
+      "type": "shell",
+      "command": "pkill -f qemu-system-xtensa || true",
+      "presentation": { "reveal": "silent" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Emulation: open web interface",
+      "type": "shell",
+      "command": "${input:openWebUi}",
+      "problemMatcher": []
+    },
+    // ---------------------------------------------------------------- host tests
+    {
+      "label": "Tests: readout (host)",
+      "type": "shell",
+      "command": "./tests/readout/run_tests.sh",
+      "group": "test",
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Tests: image processing (host)",
+      "type": "shell",
+      "command": "./tests/image/run_tests.sh",
+      "group": "test",
+      "problemMatcher": "$gcc"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "serialPort",
+      "type": "promptString",
+      "description": "Serial port of the ESP32-CAM",
+      "default": "/dev/ttyUSB0"
+    },
+    {
+      "id": "mbPort",
+      "type": "pickString",
+      "description": "Serial port of the ESP32-CAM-MB (CH340)",
+      "options": ["/dev/ttyUSB0", "/dev/ttyUSB1", "/dev/ttyACM0"],
+      "default": "/dev/ttyUSB0"
+    },
+    {
+      "id": "otaHost",
+      "type": "promptString",
+      "description": "Host name or IP address of the device",
+      "default": "watermeter.local"
+    },
+    {
+      "id": "jtagBoard",
+      "type": "pickString",
+      "description": "OpenOCD board configuration",
+      "options": [
+        { "label": "ESP-Prog / FT2232 adapter, 3.3 V flash (ESP32-CAM)", "value": "board/esp32-wrover-kit-3.3v.cfg" },
+        { "label": "ESP USB Bridge", "value": "board/esp32-bridge.cfg" }
+      ],
+      "default": "board/esp32-wrover-kit-3.3v.cfg"
+    },
+    {
+      "id": "openWebUi",
+      "type": "command",
+      "command": "simpleBrowser.show",
+      "args": "http://localhost:8080/aiote"
+    }
+  ]
+}

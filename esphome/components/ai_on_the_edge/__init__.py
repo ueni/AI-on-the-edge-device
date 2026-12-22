@@ -1,22 +1,27 @@
 """AI-on-the-edge-device as an ESPHome component.
 
 Reads digital and analog meters with a camera and TFLite models. The models are built into the
-firmware, the image related configuration (rotation, alignment markers, regions of interest,
+firmware and can be replaced in the web interface (stored in the "models" flash partition or on the
+SD card). The network (DHCP / static address, fallback address, DNS, NTP) is set there as well. The image related configuration (rotation, alignment markers, regions of interest,
 post-processing) is done in the web interface at http://<device>/aiote and stored on the device.
 """
 
+import gzip
+import json
 from pathlib import Path
+import struct
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import esp32, esp32_camera, web_server_base
+from esphome.components import esp32, web_server_base
 from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 import esphome.config_validation as cv
+import esphome.final_validate as fv
 from esphome.const import CONF_FILE, CONF_ID, CONF_NAME, CONF_TRIGGER_ID, CONF_TYPE, CONF_VALUE
 from esphome.core import CORE, HexInt
 
 CODEOWNERS = []
-DEPENDENCIES = ["esp32", "esp32_camera", "psram"]
+DEPENDENCIES = ["esp32", "psram"]
 AUTO_LOAD = ["json", "web_server_base", "camera"]
 MULTI_CONF = False
 
@@ -33,6 +38,23 @@ CONF_METER = "meter"
 CONF_METER_ID = "meter_id"
 CONF_ON_VALUE = "on_value"
 CONF_RAW_DATA_ID = "raw_data_id"
+CONF_DEFAULT_CONFIG = "default_config"
+CONF_DEFAULT_MARKERS = "default_markers"
+CONF_FLASH_LIGHT = "flash_light"
+CONF_FLASH_BRIGHTNESS = "flash_brightness"
+CONF_MODEL_STORAGE = "model_storage"
+CONF_NETWORK = "network"
+CONF_MODE = "mode"
+CONF_STATIC_IP = "static_ip"
+CONF_SUBNET = "subnet"
+CONF_GATEWAY = "gateway"
+CONF_DNS1 = "dns1"
+CONF_DNS2 = "dns2"
+CONF_DHCP_FALLBACK = "dhcp_fallback"
+CONF_DHCP_TIMEOUT = "dhcp_timeout"
+CONF_NTP_SERVERS = "ntp_servers"
+CONF_X = "x"
+CONF_Y = "y"
 
 ai_on_the_edge_ns = cg.esphome_ns.namespace("ai_on_the_edge")
 AiOnTheEdge = ai_on_the_edge_ns.class_("AiOnTheEdge", cg.PollingComponent)
@@ -43,6 +65,62 @@ SetPreviousValueAction = ai_on_the_edge_ns.class_(
     "SetPreviousValueAction", automation.Action
 )
 ValueTrigger = ai_on_the_edge_ns.class_("ValueTrigger", automation.Trigger.template())
+
+ModelStorage = ai_on_the_edge_ns.enum("ModelStorage", is_class=True)
+MODEL_STORAGES = {
+    "none": ModelStorage.NONE,
+    "flash": ModelStorage.FLASH,
+    "sd_card": ModelStorage.SD_CARD,
+}
+
+# Defaults of the network settings of the web interface (used until they are changed there)
+NETWORK_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_MODE, default="dhcp"): cv.one_of("dhcp", "static", lower=True),
+        cv.Optional(CONF_STATIC_IP, default="192.168.1.200"): cv.ipv4address,
+        cv.Optional(CONF_SUBNET, default="255.255.255.0"): cv.ipv4address,
+        cv.Optional(CONF_GATEWAY, default="192.168.1.1"): cv.ipv4address,
+        cv.Optional(CONF_DNS1, default="192.168.1.1"): cv.ipv4address,
+        cv.Optional(CONF_DNS2): cv.ipv4address,
+        # DHCP mode: use static_ip when no DHCP server answers
+        cv.Optional(CONF_DHCP_FALLBACK, default=True): cv.boolean,
+        # WiFi gives a connection up after 46 s without an address
+        cv.Optional(CONF_DHCP_TIMEOUT, default="20s"): cv.All(
+            cv.positive_time_period_seconds,
+            cv.Range(min=cv.TimePeriod(seconds=5), max=cv.TimePeriod(seconds=40)),
+        ),
+        # empty: the servers of the sntp time source
+        cv.Optional(CONF_NTP_SERVERS, default=[]): cv.All(
+            cv.ensure_list(cv.domain), cv.Length(max=3)
+        ),
+    }
+)
+
+
+def _network_json(conf):
+    out = {
+        "mode": conf[CONF_MODE],
+        "ip": str(conf[CONF_STATIC_IP]),
+        "subnet": str(conf[CONF_SUBNET]),
+        "gateway": str(conf[CONF_GATEWAY]),
+        "dns1": str(conf[CONF_DNS1]),
+        "dns2": str(conf[CONF_DNS2]) if CONF_DNS2 in conf else "",
+        "fallback": conf[CONF_DHCP_FALLBACK],
+        "fallback_timeout": conf[CONF_DHCP_TIMEOUT].total_seconds,
+        "ntp": list(conf[CONF_NTP_SERVERS]),
+    }
+    return json.dumps(out, separators=(",", ":"))
+
+
+def _validate_models(config):
+    if config[CONF_MODEL_STORAGE] == "none" and not (
+        CONF_DIGIT_MODEL in config or CONF_ANALOG_MODEL in config
+    ):
+        raise cv.Invalid(
+            "Without model_storage at least one of digit_model and analog_model is required"
+        )
+    return config
+
 
 MODEL_TYPES = {
     "auto": ModelType.AUTO,
@@ -102,16 +180,64 @@ METER_SCHEMA = cv.Schema(
     }
 )
 
+def _json_config(value):
+    """JSON text, or the same as YAML mapping (e.g. from !include of a .json file)."""
+    if isinstance(value, dict):
+        data = value
+    else:
+        value = cv.string_strict(value)
+        try:
+            data = json.loads(value)
+        except ValueError as err:
+            raise cv.Invalid(f"Invalid JSON: {err}") from err
+    if not isinstance(data, dict):
+        raise cv.Invalid("The configuration must be a JSON object")
+    return json.dumps(data, separators=(",", ":"))
+
+
+MARKER_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_FILE): cv.file_,
+        cv.Required(CONF_X): cv.int_range(min=0, max=4095),
+        cv.Required(CONF_Y): cv.int_range(min=0, max=4095),
+    }
+)
+
+
+def _marker_blob(config):
+    """Marker as stored on the device: uint16 x, y, w, h (little endian) + RGB data."""
+    from PIL import Image
+
+    path = CORE.relative_config_path(config[CONF_FILE])
+    with Image.open(path) as img:
+        rgb = img.convert("RGB")
+        if rgb.width > 128 or rgb.height > 128:
+            raise cv.Invalid(f"{path}: markers can be at most 128x128 pixels")
+        header = struct.pack("<4H", config[CONF_X], config[CONF_Y], rgb.width, rgb.height)
+        return header + rgb.tobytes()
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(AiOnTheEdge),
-            cv.GenerateID(CONF_CAMERA_ID): cv.use_id(esp32_camera.ESP32Camera),
+            # esp32_camera or sim_camera (any camera::Camera, checked by the C++ compiler)
+            cv.Required(CONF_CAMERA_ID): cv.use_id(cg.EntityBase),
+            # Light switched on while a picture is taken; brightness and wait time are set in the
+            # web interface (expert mode). Only with an esp32_camera.
+            cv.Optional(CONF_FLASH_LIGHT): cv.use_id(cg.EntityBase),
+            cv.Optional(CONF_FLASH_BRIGHTNESS, default="50%"): cv.percentage,
             cv.GenerateID(CONF_WEB_SERVER_BASE_ID): cv.use_id(
                 web_server_base.WebServerBase
             ),
             cv.Optional(CONF_DIGIT_MODEL): _model_schema(0.5),
             cv.Optional(CONF_ANALOG_MODEL): _model_schema(0.0),
+            # Models uploaded in the web interface: "flash" needs a data partition named "models"
+            # (see partitions-4mb-models.csv), "sd_card" uses the SD card slot in 1-bit mode.
+            cv.Optional(CONF_MODEL_STORAGE, default="flash"): cv.one_of(
+                *MODEL_STORAGES, lower=True
+            ),
+            cv.Optional(CONF_NETWORK, default={}): NETWORK_SCHEMA,
             cv.Optional(CONF_TENSOR_ARENA_SIZE, default="800kB"): _byte_size,
             cv.Optional(CONF_IMAGE_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_JPEG_QUALITY, default=85): cv.int_range(min=10, max=100),
@@ -120,12 +246,17 @@ CONFIG_SCHEMA = cv.All(
                 cv.Length(min=1),
                 _validate_unique_meter_names,
             ),
+            # Used while the device has no stored configuration (web interface format, JSON)
+            cv.Optional(CONF_DEFAULT_CONFIG): _json_config,
+            cv.Optional(CONF_DEFAULT_MARKERS): cv.All(
+                cv.ensure_list(MARKER_SCHEMA), cv.Length(max=2)
+            ),
             cv.Optional(CONF_ON_VALUE): automation.validate_automation(
                 {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ValueTrigger)}
             ),
         }
     ).extend(cv.polling_component_schema("5min")),
-    cv.has_at_least_one_key(CONF_DIGIT_MODEL, CONF_ANALOG_MODEL),
+    _validate_models,
 )
 
 
@@ -143,9 +274,28 @@ async def _add_model(var, config, setter):
     arr = cg.progmem_array(config[CONF_RAW_DATA_ID], [HexInt(x) for x in data], align=16)
     cg.add(
         getattr(var, setter)(
-            arr, len(data), config[CONF_TYPE], config[CONF_GOOD_THRESHOLD]
+            arr,
+            len(data),
+            config[CONF_TYPE],
+            config[CONF_GOOD_THRESHOLD],
+            Path(config[CONF_FILE]).name,
         )
     )
+
+
+def _is_esp32_camera(camera_id, full_config=None):
+    conf = (full_config if full_config is not None else CORE.config).get("esp32_camera")
+    return conf is not None and str(conf[CONF_ID]) == str(camera_id)
+
+
+def _validate_flash(config):
+    full = fv.full_config.get()
+    if CONF_FLASH_LIGHT in config and not _is_esp32_camera(config[CONF_CAMERA_ID], full):
+        raise cv.Invalid("flash_light needs an esp32_camera as camera_id")
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _validate_flash
 
 
 async def to_code(config):
@@ -154,11 +304,23 @@ async def to_code(config):
 
     cam = await cg.get_variable(config[CONF_CAMERA_ID])
     cg.add(var.set_camera(cam))
+    if _is_esp32_camera(config[CONF_CAMERA_ID]):
+        # camera settings in the web interface, flash and capture delay via the capture callback
+        cg.add_define("AIOTE_ESP32_CAMERA")
+        cg.add_define("USE_ESP32_CAMERA_CAPTURE")
+        cg.add(var.set_esp32_camera(cam))
+        if CONF_FLASH_LIGHT in config:
+            cg.add_define("AIOTE_FLASH_LIGHT")
+            cg.add(var.set_flash_light(await cg.get_variable(config[CONF_FLASH_LIGHT])))
+            cg.add(var.set_flash_brightness(config[CONF_FLASH_BRIGHTNESS]))
     base = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
     cg.add(var.set_web_server(base))
 
     # Web interface
-    page = (Path(__file__).parent / "web" / "index.html").read_bytes()
+    # gzip (served with Content-Encoding: gzip), mtime 0 for reproducible builds
+    page = gzip.compress(
+        (Path(__file__).parent / "web" / "index.html").read_bytes(), 9, mtime=0
+    )
     page_id = cv.declare_id(cg.uint8)("ai_on_the_edge_web_page")
     page_arr = cg.progmem_array(page_id, [HexInt(x) for x in page])
     cg.add(var.set_web_page(page_arr, len(page)))
@@ -168,9 +330,29 @@ async def to_code(config):
     if CONF_ANALOG_MODEL in config:
         await _add_model(var, config[CONF_ANALOG_MODEL], "set_analog_model")
 
+    storage = config[CONF_MODEL_STORAGE]
+    cg.add(var.set_model_storage(MODEL_STORAGES[storage]))
+    if storage == "sd_card":
+        cg.add_define("AIOTE_SD_CARD")
+        for comp in ("fatfs", "sdmmc", "esp_driver_sdmmc", "wear_levelling"):
+            esp32.include_builtin_idf_component(comp)
+        # mkdir/rename/unlink on the card (ESPHome builds without them); file names stay 8.3
+        esp32.add_idf_sdkconfig_option("CONFIG_VFS_SUPPORT_DIR", True)
+    cg.add(var.set_network_defaults(_network_json(config[CONF_NETWORK])))
+    # lwIP keeps only 1 NTP server by default (the further servers of sntp were dropped)
+    esp32.add_idf_sdkconfig_option("CONFIG_LWIP_SNTP_MAX_SERVERS", 3)
+
     cg.add(var.set_tensor_arena_size(config[CONF_TENSOR_ARENA_SIZE]))
     cg.add(var.set_image_timeout(config[CONF_IMAGE_TIMEOUT]))
     cg.add(var.set_jpeg_quality(config[CONF_JPEG_QUALITY]))
+
+    if CONF_DEFAULT_CONFIG in config:
+        cg.add(var.set_default_config(config[CONF_DEFAULT_CONFIG]))
+    for i, marker in enumerate(config.get(CONF_DEFAULT_MARKERS, [])):
+        blob = _marker_blob(marker)
+        arr_id = cv.declare_id(cg.uint8)(f"ai_on_the_edge_default_marker_{i}")
+        arr = cg.progmem_array(arr_id, [HexInt(x) for x in blob])
+        cg.add(var.set_default_marker(i, arr, len(blob)))
 
     for meter in config[CONF_METERS]:
         m = cg.new_Pvariable(meter[CONF_ID], meter[CONF_NAME])
@@ -179,6 +361,9 @@ async def to_code(config):
     for conf in config.get(CONF_ON_VALUE, []):
         trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
         await automation.build_automation(trigger, [], conf)
+
+    # JPEG decoder/encoder (img_converters) of esp32-camera, also with a simulated camera
+    esp32.add_idf_component(name="espressif/esp32-camera", ref="2.1.7")
 
     # TensorFlow Lite for Microcontrollers (same versions as micro_wake_word)
     esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.1")

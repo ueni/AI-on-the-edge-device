@@ -7,10 +7,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace esphome::ai_on_the_edge {
 
 /// An RGB888 image (3 bytes per pixel, R first). Owns its buffer unless created as a view.
+/// Largest accepted image width/height (camera images are at most 2592 wide)
+static constexpr int MAX_IMAGE_SIZE = 4096;
+
 class RgbImage {
  public:
   RgbImage() = default;
@@ -38,6 +42,15 @@ class RgbImage {
     int w = this->width_;
     this->width_ = this->height_;
     this->height_ = w;
+  }
+
+  /// Exchange buffers and dimensions (replaces a full-frame copy from a work image).
+  void swap(RgbImage &other) {
+    std::swap(this->data_, other.data_);
+    std::swap(this->capacity_, other.capacity_);
+    std::swap(this->width_, other.width_);
+    std::swap(this->height_, other.height_);
+    std::swap(this->owned_, other.owned_);
   }
 
   void fill(uint8_t value);
@@ -107,6 +120,7 @@ AlignmentResult align_image(RgbImage &img, RgbImage &tmp, ReferenceMarker &ref0,
 
 /// Cut the region (x, y, w, h) of `src` and resample it to the size of `dst` (dst must be allocated).
 /// Uses a separable Mitchell filter, like stbir_resize_uint8 in the original firmware.
-void cut_and_resize(const RgbImage &src, int x, int y, int w, int h, RgbImage &dst);
+/// Returns false when the scratch buffer cannot be allocated.
+bool cut_and_resize(const RgbImage &src, int x, int y, int w, int h, RgbImage &dst);
 
 }  // namespace esphome::ai_on_the_edge

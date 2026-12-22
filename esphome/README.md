@@ -6,16 +6,23 @@ alignment with two markers, cutting of the regions of interest (ROIs), digit and
 models, and the post-processing (previous value, rate checks, extended resolution, …).
 
 Only Home Assistant (ESPHome native API) and a web interface for configuration are
-supported. MQTT, InfluxDB, webhooks, GPIO handling, the SD card and the old web UI are not
-part of the port. ESPHome provides WiFi, OTA, logging, time and the Home Assistant entities.
+supported. MQTT, InfluxDB, webhooks, GPIO handling and the old web UI are not part of the
+port; the SD card can only hold uploaded models. ESPHome provides WiFi, OTA, logging, time
+(SNTP) and the Home Assistant entities.
+
+![Overview](docs/images/overview.jpg)
 
 ## Layout
 
 | Path | Content |
 |---|---|
 | `components/ai_on_the_edge/` | External ESPHome component |
-| `components/ai_on_the_edge/web/index.html` | Configuration web interface, embedded in the firmware |
+| `components/ai_on_the_edge/web/index.html` | Web app (single file, no dependencies), embedded gzip compressed |
+| `components/sim_camera/` | Simulated camera for the emulation (pictures from flash) |
+| `sim/` | Emulation in Espressif QEMU (see below) |
 | `ai-on-the-edge-esp32cam.yaml` | Example configuration for the ESP32-CAM (AI-Thinker) |
+| `partitions-4mb-models.csv` | Partition table with a `models` partition for uploaded models |
+| `docs/images/` | Screenshots |
 | `models/` | TFLite models (copies from `sd-card/config`) |
 | `tests/` | Host unit tests (no hardware needed) |
 | `../.devcontainer/` | Build environment |
@@ -31,9 +38,15 @@ cp secrets.yaml.example secrets.yaml   # WiFi, API key, OTA password
 esphome run ai-on-the-edge-esp32cam.yaml
 ```
 
-The models are built into the firmware. To use another model, copy it from `sd-card/config`
-to `models/` and change `digit_model` / `analog_model`. With an 4 MB flash, one digit and
-one analog model fit next to the two OTA partitions.
+The models in `digit_model` / `analog_model` are built into the firmware. Other models can be
+uploaded in the web interface (*Device*) without building the firmware again; they replace the
+built-in ones until they are removed there.
+
+**First flash, and after updating from a version without model upload:** the example uses
+`partitions-4mb-models.csv` (two OTA slots of 1.625 MB, NVS, and a 512 kB `models`
+partition). OTA cannot change a partition table, so flash once over USB (e.g. the VS Code task
+*ESP32-CAM-MB: flash factory image*). The settings in NVS are lost with the new table: download
+a backup in *Setup › Backup* first and restore it afterwards. Later updates work over the air.
 
 ## YAML configuration
 
@@ -49,6 +62,22 @@ ai_on_the_edge:
   analog_model:
     file: models/ana-cont_1500_s2_q.tflite
     type: auto               # auto, analog, analog100
+  # Models uploaded in the web interface: flash ("models" partition, needs the partition table
+  # above), sd_card (SD card slot, 1-bit mode) or none. Built-in models are optional with storage.
+  model_storage: flash
+  # Defaults of the network settings in the web interface (Device), used until changed there
+  network:
+    mode: dhcp               # or static
+    static_ip: 192.168.1.200 # static mode, or the fallback address in DHCP mode
+    subnet: 255.255.255.0
+    gateway: 192.168.1.1
+    dns1: 192.168.1.1
+    dns2: 1.1.1.1            # optional
+    dhcp_fallback: true      # DHCP mode: use static_ip when no DHCP server answers ...
+    dhcp_timeout: 20s        # ... within this time (5–40 s)
+    ntp_servers: []          # empty: the servers of the sntp time source
+  flash_light: flash_light   # light switched on for a picture (esp32_camera only)
+  flash_brightness: 50%      # default, adjustable in the web interface (expert mode)
   tensor_arena_size: 800kB   # in PSRAM, shared by both models
   image_timeout: 20s
   jpeg_quality: 85           # of the aligned image in the web interface
@@ -57,7 +86,14 @@ ai_on_the_edge:
       name: main             # name used in the web interface and the actions
   on_value:
     - logger.log: "New reading"
+  # Optional: used while nothing is stored on the device (e.g. after erasing the flash)
+  default_config: !include meter-config.json   # web interface format, see "Configuration JSON"
+  default_markers:
+    - { file: ref0.jpg, x: 119, y: 273 }         # at most 128x128 pixels
+    - { file: ref1.jpg, x: 456, y: 138 }
 ```
+
+`camera_id` takes an `esp32_camera`, or a `sim_camera` in the emulation.
 
 PSRAM is required: two 640x480 RGB images plus the tensor arena use about 2.7 MB.
 
@@ -91,47 +127,113 @@ Actions:
     value: 123.456
 ```
 
-Flash light: use `capture_delay`, `on_capture_start` and `on_capture_end` of
-`esp32_camera` (see the example). The component requests its pictures through the web
-requester of the camera, so the capture delay applies.
+Flash light: `flash_light` is switched on with `flash_brightness` through the capture callback
+of `esp32_camera`; `capture_delay` of the camera is the time it is on before the picture. Both
+can be changed in the web interface (expert mode, *Camera*).
+
+Time: the example uses SNTP (`0/1/2.pool.ntp.org`) and Home Assistant as time sources. The NTP
+servers can be changed in the web interface. The component raises lwIP's limit of NTP servers to 3
+(ESP-IDF keeps only one by default, so the further sntp servers were ignored).
 
 ## Web interface
 
 Open `http://<device>/aiote`. The settings are stored in NVS on the device and survive
 firmware updates.
 
-1. **Take picture & read** fetches a new image.
-2. Set the **rotation** (and *flip image size* for a 90° mounted camera), save, take a new
-   picture.
-3. Choose **Marker 1** / **Marker 2** and drag a rectangle around two distinctive, high
-   contrast features (max. 128×128 px, far apart). They are stored at once and the
-   following pictures are aligned so that the markers stay at these positions.
-4. Choose **Digit ROI** / **Analog ROI** and draw the regions in reading order: digits from
-   left to right, then the pointers from the highest to the lowest. Fine tune in the table.
-5. Adjust the **post-processing** settings of the meter and **Save configuration**.
+**Overview** shows each meter (value, raw reading, rate, rejection reason) and the last
+picture with the result of every box. *Correct the value* sets the previous value.
+**Read now** takes a picture and reads the meter with the saved settings.
 
-The canvas shows the last reading of every ROI. *Show raw camera image* displays the
-picture as delivered by the camera, before rotation and alignment.
+![Setup: digits](docs/images/setup-digits.jpg)
+
+**Setup** is a guided sequence; all changes are a draft until **Save & read** (bottom bar,
+<kbd>Ctrl</kbd>+<kbd>S</kbd>), which stores them and starts a reading. **Undo** (<kbd>Ctrl</kbd>+<kbd>Z</kbd>)
+and **Discard** work on the draft.
+
+1. **Picture**: straighten the picture (slider, ±0.1°, ±90°, grid). The rotation is previewed
+   in the browser on the camera picture, exactly as the firmware applies it.
+2. **Markers**: select a slot and drag a box (max. 128×128) around a distinctive feature; a
+   marker can be moved and resized. The browser rates each marker (contrast, similar spots
+   within the search range). After a rotation change, *Cut again at the same place*.
+3. **Digits**: drag a box per digit (sorted left to right automatically). *Same size as first*,
+   *Space evenly*; arrow keys move, <kbd>Shift</kbd>+arrows resize, <kbd>Del</kbd> removes.
+4. **Dials**: drag a square per pointer, from the largest to the smallest (↑ reorders);
+   counter-clockwise dials can be marked.
+5. **Reading**: decimal point, rejecting decreases or large jumps, more options folded away.
+6. **Backup**: download / restore all settings including the markers (a JSON file), import from
+   the original firmware, edit the settings as JSON.
+
+The editor draws on the aligned picture of the last reading (what the models saw), so boxes are
+placed in the frame the firmware uses.
+
+![Device](docs/images/device.jpg)
+
+**Device**:
+
+* **Models**: choose a digit or dial model from the list of models of this project (downloaded
+  by the browser from GitHub) or a `.tflite` file on the computer. The browser checks it before
+  anything is sent: TFLite schema, RGB input, number of outputs (→ model type, e.g.
+  `digit_hybrid10`), only operators the firmware contains, the free space, and whether it is a
+  digit or a dial model. It then uploads it with a header (size, CRC-32, type). The device writes
+  it while it arrives, checks size and CRC, and only then uses it. A failed upload leaves the slot empty
+  in flash (the built-in model is used); on the SD card the previous model stays. *Use built-in model* removes the uploaded one. No
+  reading runs during an upload. With `model_storage: flash` the digit model may be up to 316 kB
+  and the dial model up to 188 kB (all models of the project except the old 348 kB
+  `dig-class11_1701_s2` fit).
+* **Network**: DHCP or a static address; in DHCP mode a fixed address is used when no DHCP
+  server answers (default after 20 s, until the next reconnect). DNS servers for static/fallback,
+  optionally also with DHCP. The browser checks the input (address, subnet mask, gateway in the
+  subnet). Changing to another static address moves the device: the page shows the new link. A
+  wrong static address makes the device unreachable over the network; flash over USB with the
+  flash erased to start over.
+* **Time**: device time, synchronization state and up to three NTP servers (empty: the servers of
+  the firmware).
+
+### Expert mode
+
+The *Expert* switch (remembered in the browser) shows more:
+
+![Expert mode: diagnostics](docs/images/expert-diagnostics.jpg)
+
+* *Overview*: diagnostics with the duration of each step of the last reading, the alignment
+  (found marker positions), the models (type, input size, arena use) and free memory; results
+  with two decimals.
+* *Setup › Camera* (only with `esp32_camera`): flash brightness and wait time, brightness,
+  contrast, saturation, effects, mirror/flip, exposure (AEC, AEC DSP, level, value), gain (AGC,
+  value, ceiling), white balance and the sensor corrections (BPC, WPC, gamma, lens correction,
+  downsize, denoise, sharpness), JPEG quality. Unset values keep the YAML value; *Use YAML values*
+  resets all.
+* *Markers*: where they were found in the last reading; alignment options open.
+* *Digits / Dials*: the model input of each box (what the model sees) and exact x/y/w/h fields.
+* *Reading*: all post-processing options, and a trace of how the last value came about.
+* *Device*: operators and CRC of a model before the upload, interface state.
 
 ### Migrating from the original firmware
 
-Paste the `config.ini` into *Import config.ini*. This imports rotation, alignment settings,
-ROIs and post-processing. Then upload `ref0.jpg` and `ref1.jpg` from the SD card (`/config`)
-as marker 1 and 2; their positions are filled in from the import. The ROIs keep their
-coordinates when the camera resolution stays the same (640×480).
+In *Setup › Backup*, drop `config.ini` together with `ref0.jpg` and `ref1.jpg` from the SD card
+(`/config`), or choose them. Rotation, alignment, markers (at their positions from `config.ini`),
+boxes and post-processing are taken over; the files are read in the browser. Check the steps,
+then save. The boxes keep their coordinates when the camera resolution stays the same (640×480).
 
 ### HTTP endpoints
 
 | Method | Path | |
 |---|---|---|
 | GET | `/aiote` | Web interface |
-| GET | `/aiote/status` | Status, last results, alignment, model info (JSON) |
+| GET | `/aiote/status` | Status, last results, alignment, models, stage times, memory, camera, address (JSON) |
+| GET | `/aiote/device` | Model storage and slots, network settings and current address, time (JSON) |
+| POST | `/aiote/model/digit`, `/aiote/model/analog` | Upload a model: 64 byte header (`ModelHeader` in `model_store.h`) + `.tflite` |
+| POST | `/aiote/model/digit/delete`, `/aiote/model/analog/delete` | Remove the uploaded model |
+| POST | `/aiote/network` | Network and NTP settings (JSON, keys as in `/aiote/device` → `network.settings`) |
 | GET/POST | `/aiote/config` | Configuration (JSON, see below) |
 | GET | `/aiote/image.jpg` | Last image after rotation and alignment |
 | GET | `/aiote/raw.jpg` | Last image from the camera |
 | GET/POST | `/aiote/marker0`, `/aiote/marker1` | Marker: `uint16 x, y, w, h` (little endian) + RGB data |
 | POST | `/aiote/trigger` | Take a reading |
 | POST | `/aiote/previous_value` | `{"number": "main", "value": 123.4}` |
+
+JSON bodies are limited to 64 kB; models are streamed. While a reading runs, a model upload
+answers 409.
 
 If the ESPHome `web_server` uses authentication, it applies to these endpoints as well.
 
@@ -152,24 +254,84 @@ Configuration JSON:
     "use_max_rate": true, "max_rate": 0.05, "max_rate_type": "absolute",
     "extended_resolution": false, "ignore_leading_nan": false,
     "check_digit_increase_consistency": false
-  }]
+  }],
+  "camera": {"flash": 50, "capture_delay": 2000, "brightness": 0, "aec": true}
 }
 ```
+
+`camera` is optional (expert mode); keys that are missing keep the YAML/sensor value.
 
 `algorithm`: `default` (red channel), `high_accuracy` (all channels), `fast` (reuse the last
 position while it still matches), `off`. `max_rate_type`: `absolute` or `rate` (per minute).
 `previous_value_max_age` is in minutes.
 
+## Emulation (QEMU)
+
+`sim/` runs the firmware without hardware in Espressif QEMU (in the dev container): the real
+pipeline, models included, with a simulated camera and the emulated Ethernet of QEMU instead of
+WiFi. It is meant for working on the web interface and for debugging. Renode does not emulate the
+ESP32 with network and PSRAM, so QEMU is used.
+
+```bash
+cd esphome/sim
+./run-qemu.sh                # build and run; web interface: http://localhost:8080/aiote
+./run-qemu.sh --reset        # erase the flash: back to default_config / default_markers
+./run-qemu.sh --debug        # wait for GDB on :1234 (VS Code: "Emulation: debug firmware")
+```
+
+Quit QEMU with Ctrl-A X. `sim/ai-on-the-edge-qemu.yaml` takes turns with two pictures:
+`images/meter-1.jpg` (the reference picture of the original firmware, reading 16.3139) and
+`images/meter-2.jpg` (shifted and rotated by 1°, so the alignment has something to do). Add
+your own pictures under `sim_camera: images:`. Settings made in the web interface are stored in
+the emulated flash (`sim/.qemu/flash.bin`) and survive a rebuild (when the partition table changes,
+`run-qemu.sh` starts with an erased flash). Model upload, network (DHCP/static on the emulated
+Ethernet, address 10.0.2.15) and NTP work in the emulation too.
+
+The emulated CPU is slower than the real one, and there is no Home Assistant API in this
+configuration. Camera settings, the flash light and WiFi cannot be tried out in the emulation.
+
+## VS Code
+
+`.vscode/tasks.json` (Terminal > Run Task) and `.vscode/launch.json` (Run and Debug), for use
+in the dev container:
+
+| Task / launch configuration | |
+|---|---|
+| ESPHome: validate config / build firmware | `ai-on-the-edge-esp32cam.yaml` |
+| ESPHome: flash via USB (serial) / over the air (OTA) | asks for the port or host |
+| ESP32-CAM-MB: build, flash and show logs / flash last build | USB board (CH340, `/dev/ttyUSB0`) |
+| ESP32-CAM-MB: flash factory image (safe speed) / erase flash | esptool at 115200 baud |
+| ESPHome: logs (serial / network), dashboard | |
+| Emulation: run / run with erased flash / stop / open web interface | QEMU |
+| JTAG: start OpenOCD / flash firmware / stop OpenOCD | ESP-Prog or ESP USB Bridge |
+| Tests: readout / image processing | host unit tests |
+| **Emulation: debug firmware (QEMU)** | builds, starts QEMU halted, attaches GDB |
+| **Hardware: debug via JTAG (reset / no reset)** | starts OpenOCD, attaches GDB to the last build |
+
+ESP32-CAM-MB: the board resets the module into the bootloader by itself. If esptool cannot connect,
+hold IO0 on the MB, press RST, release IO0 and run the task again. In the dev container the port has to
+be passed in: `"runArgs": ["--device=/dev/ttyUSB0"]` in `.devcontainer/devcontainer.json` (Linux host,
+board plugged in before the container starts), then *Rebuild Container*.
+
+JTAG on the ESP32-CAM: GPIO12 (TDI), GPIO13 (TCK), GPIO14 (TMS), GPIO15 (TDO), plus GND and
+3.3 V reference; these are SD card pins (JTAG and `model_storage: sd_card` exclude each other). GPIO12 is a strapping pin
+(flash voltage): if the module does not boot with the adapter connected, set the flash voltage by
+eFuse (`espefuse.py set_flash_voltage 3.3V`, cannot be undone) or connect the adapter after reset
+and use "attach (no reset)". The debugger uses the ELF of the last build (`esphome compile`):
+flash that build before debugging. USB devices must be passed into the container (Linux hosts,
+`runArgs` in `.devcontainer/devcontainer.json`).
+
 ## Differences to the original firmware
 
-* The settings come from the web interface (NVS) instead of `config.ini`, and the models
-  from the firmware instead of the SD card.
+* The settings come from the web interface (NVS) instead of `config.ini`; the models are built
+  into the firmware or uploaded in the web interface (flash partition or SD card).
 * Uncovered image areas after rotation are black (as in upstream fix #4169).
 * `CheckDigitIncreaseConsistency` is only applied with a valid previous value. The original
   compared against 0 otherwise.
 * The error text for negative rates contains the value read (the original left it empty).
-* The rate needs a valid clock (e.g. `time: platform: homeassistant`). Without one, the age of
-  the previous value cannot be checked at startup.
+* The rate needs a valid clock (SNTP or `time: platform: homeassistant`). Readings taken before
+  the clock is set are stored with an uptime based time, which is converted once the clock is
+  valid. Without a valid rate, a "rate" max-rate check falls back to the absolute change.
 
 ## Tests
 

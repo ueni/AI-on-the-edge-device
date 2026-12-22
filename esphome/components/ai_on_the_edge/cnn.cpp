@@ -89,8 +89,8 @@ bool CnnModel::load(uint8_t *arena, size_t arena_size) {
                                                                               : ModelType::DIGIT100;
         break;
       default:
+        // type_ stays AUTO, so that every later load fails with this error as well
         ESP_LOGE(TAG, "Model output dimension %d is not supported", outputs);
-        this->type_ = ModelType::NONE;
         this->unload();
         return false;
     }

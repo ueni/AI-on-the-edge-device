@@ -149,7 +149,8 @@ bool jpeg_dimensions(const uint8_t *data, size_t len, int *width, int *height) {
     if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
       *height = (data[i + 5] << 8) | data[i + 6];
       *width = (data[i + 7] << 8) | data[i + 8];
-      return true;
+      // bounded, so that width * height * 3 cannot overflow and a bogus header is rejected
+      return *width > 0 && *height > 0 && *width <= MAX_IMAGE_SIZE && *height <= MAX_IMAGE_SIZE;
     }
     i += 2 + seg_len;
   }
@@ -217,8 +218,9 @@ void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy,
       } else {
         float x_source = m[0][0] * x + m[0][1] * y + m[0][2];
         float y_source = m[1][0] * x + m[1][1] * y + m[1][2];
-        int x1 = (int) x_source, x2 = x1 + 1;
-        int y1 = (int) y_source, y2 = y1 + 1;
+        // floor, not truncation: for -1 < source < 0 truncation gave weights outside 0..1 at the border
+        int x1 = (int) floorf(x_source), x2 = x1 + 1;
+        int y1 = (int) floorf(y_source), y2 = y1 + 1;
         if (x1 >= 0 && x2 < org_width && y1 >= 0 && y2 < org_height) {
           float fx = x2 - x_source, fy = y2 - y_source;
           float q_ul = fx * fy, q_ur = (1 - fx) * fy, q_ol = fx * (1 - fy), q_or = (1 - fx) * (1 - fy);
@@ -226,15 +228,17 @@ void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy,
           const uint8_t *p_ur = src + 3 * ((size_t) y1 * org_width + x2);
           const uint8_t *p_ol = src + 3 * ((size_t) y2 * org_width + x1);
           const uint8_t *p_or = src + 3 * ((size_t) y2 * org_width + x2);
-          for (int c = 0; c < 3; c++)
-            p_target[c] = (uint8_t) (p_ul[c] * q_ul + p_ur[c] * q_ur + p_ol[c] * q_ol + p_or[c] * q_or);
+          for (int c = 0; c < 3; c++) {
+            const float v = p_ul[c] * q_ul + p_ur[c] * q_ur + p_ol[c] * q_ol + p_or[c] * q_or;
+            p_target[c] = (uint8_t) (v <= 0 ? 0 : (v >= 255 ? 255 : v));
+          }
         } else {
           p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
         }
       }
     }
   }
-  memcpy(img.data(), dst, img.size());
+  img.swap(tmp);  // the result is in tmp: exchange instead of copying the whole frame
 }
 
 void translate_image(RgbImage &img, RgbImage &tmp, int dx, int dy) {
@@ -260,7 +264,7 @@ void translate_image(RgbImage &img, RgbImage &tmp, int dx, int dy) {
       }
     }
   }
-  memcpy(img.data(), dst, img.size());
+  img.swap(tmp);  // the result is in tmp: exchange instead of copying the whole frame
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -423,34 +427,53 @@ static void compute_contributors(int in_size, int out_size, std::vector<Contribu
   }
 }
 
-void cut_and_resize(const RgbImage &src, int x, int y, int w, int h, RgbImage &dst) {
-  if (!src.valid() || dst.data() == nullptr || w <= 0 || h <= 0)
-    return;
-  const int ow = dst.width(), oh = dst.height();
+// Scratch buffer of the horizontal pass, reused for all ROIs (PSRAM on the ESP32, only grows).
+// Only the processing task resizes, so it needs no lock.
+static float *resize_scratch(size_t floats) {
+  static float *buf = nullptr;
+  static size_t capacity = 0;
+  if (floats > capacity) {
+    free_buffer((uint8_t *) buf);
+    buf = (float *) alloc_buffer(floats * sizeof(float));
+    capacity = buf != nullptr ? floats : 0;
+  }
+  return buf;
+}
 
-  auto src_px = [&](int sx, int sy, int c) -> float {
-    // clamp to the ROI (edge mode clamp), outside of the image: white
-    sx = std::min(std::max(sx, 0), w - 1) + x;
-    sy = std::min(std::max(sy, 0), h - 1) + y;
-    if (sx < 0 || sy < 0 || sx >= src.width() || sy >= src.height())
-      return 255.0f;
-    return src.pixel(sx, sy)[c];
-  };
+bool cut_and_resize(const RgbImage &src, int x, int y, int w, int h, RgbImage &dst) {
+  if (!src.valid() || dst.data() == nullptr || w <= 0 || h <= 0)
+    return false;
+  const int ow = dst.width(), oh = dst.height();
+  const int sw = src.width(), shgt = src.height();
 
   std::vector<Contributor> cx, cy;
   compute_contributors(w, ow, cx);
   compute_contributors(h, oh, cy);
 
   // horizontal pass: h rows x ow columns
-  std::vector<float> tmp((size_t) h * ow * 3);
+  float *tmp = resize_scratch((size_t) h * ow * 3);
+  if (tmp == nullptr)
+    return false;
   for (int row = 0; row < h; row++) {
+    const int sy = row + y;
+    const bool row_outside = sy < 0 || sy >= shgt;
     for (int i = 0; i < ow; i++) {
       const Contributor &c = cx[i];
       float acc[3] = {0, 0, 0};
       for (size_t k = 0; k < c.weights.size(); k++) {
-        int sx = c.first + (int) k;
-        for (int ch = 0; ch < 3; ch++)
-          acc[ch] += c.weights[k] * src_px(sx, row, ch);
+        // clamp to the ROI (edge mode clamp), outside of the image: white
+        const int sx = std::min(std::max(c.first + (int) k, 0), w - 1) + x;
+        const float wk = c.weights[k];
+        if (row_outside || sx < 0 || sx >= sw) {
+          acc[0] += wk * 255.0f;
+          acc[1] += wk * 255.0f;
+          acc[2] += wk * 255.0f;
+        } else {
+          const uint8_t *p = src.pixel(sx, sy);
+          acc[0] += wk * p[0];
+          acc[1] += wk * p[1];
+          acc[2] += wk * p[2];
+        }
       }
       float *t = &tmp[3 * ((size_t) row * ow + i)];
       t[0] = acc[0];
@@ -478,6 +501,7 @@ void cut_and_resize(const RgbImage &src, int x, int y, int w, int h, RgbImage &d
       }
     }
   }
+  return true;
 }
 
 }  // namespace esphome::ai_on_the_edge

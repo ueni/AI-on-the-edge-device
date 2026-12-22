@@ -9,6 +9,9 @@
 #include <esp_heap_caps.h>
 #include <img_converters.h>
 #include <nvs.h>
+#ifdef AIOTE_ESP32_CAMERA
+#include <esp_camera.h>
+#endif
 
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/application.h"
@@ -37,7 +40,8 @@ struct SavedValue {
   int64_t timestamp;
 } __attribute__((packed));
 
-static bool clock_valid() { return ::time(nullptr) > 1600000000; }
+static constexpr time_t VALID_EPOCH = 1600000000;
+static bool clock_valid() { return ::time(nullptr) > VALID_EPOCH; }
 
 static time_t now_seconds() {
   if (clock_valid())
@@ -104,8 +108,25 @@ void MeterNumber::load_previous_value(uint32_t index, uint32_t max_age_s) {
     SavedValue saved;
     memcpy(&saved, data.data(), sizeof(saved));
     this->evaluator_.set_previous_value(saved.value, (time_t) saved.timestamp);
+    this->time_this_boot_ = false;  // an uptime based timestamp would be from an earlier boot
     ESP_LOGI(TAG, "'%s': restored previous value %.5f", this->name_.c_str(), saved.value);
   }
+}
+
+/// Timestamps taken while the clock was not set are uptime seconds. Once the clock is valid they are
+/// converted to real time: exactly when taken in this boot, else (earlier boot, unknown age) the boot
+/// time is used, a lower bound for the age, instead of discarding the value.
+void MeterNumber::fix_uptime_timestamp_() {
+  if (!clock_valid() || !this->evaluator_.has_previous_value())
+    return;
+  const time_t t = this->evaluator_.get_previous_value_time();
+  if (t >= VALID_EPOCH)
+    return;
+  const time_t boot = ::time(nullptr) - (time_t) (millis() / 1000);
+  const time_t fixed = this->time_this_boot_ ? boot + t : boot;
+  this->evaluator_.set_previous_value(this->evaluator_.get_previous_value(), fixed);
+  this->time_this_boot_ = false;
+  this->save_previous_value_();
 }
 
 void MeterNumber::save_previous_value_() {
@@ -113,23 +134,29 @@ void MeterNumber::save_previous_value_() {
   snprintf(key, sizeof(key), "pv%" PRIu32, this->index_);
   SavedValue saved{this->evaluator_.get_previous_value(), (int64_t) this->evaluator_.get_previous_value_time()};
   nvs_handle_t handle;
-  if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK)
-    return;
-  nvs_set_blob(handle, key, &saved, sizeof(saved));
-  nvs_commit(handle);
-  nvs_close(handle);
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+  if (err == ESP_OK) {
+    err = nvs_set_blob(handle, key, &saved, sizeof(saved));
+    if (err == ESP_OK)
+      err = nvs_commit(handle);
+    nvs_close(handle);
+  }
+  if (err != ESP_OK)
+    ESP_LOGE(TAG, "'%s': storing the previous value failed: %s", this->name_.c_str(), esp_err_to_name(err));
 }
 
 void MeterNumber::set_previous_value(double value, time_t now) {
   if (!clock_valid())
     now = now_seconds();
   this->evaluator_.set_previous_value(value, now);
+  this->time_this_boot_ = !clock_valid();
   this->age_checked_ = true;
   this->save_previous_value_();
   ESP_LOGI(TAG, "'%s': previous value set to %.5f", this->name_.c_str(), value);
 }
 
 void MeterNumber::process(ModelType digit_type, ModelType analog_type, time_t now) {
+  this->fix_uptime_timestamp_();
   if (!this->age_checked_ && clock_valid() && this->evaluator_.has_previous_value()) {
     this->age_checked_ = true;
     double age = difftime(now, this->evaluator_.get_previous_value_time());
@@ -149,6 +176,8 @@ void MeterNumber::process(ModelType digit_type, ModelType analog_type, time_t no
   bool old_valid = this->evaluator_.has_previous_value();
   this->last_ = this->evaluator_.evaluate(digit_type, digits, analog_type, analogs, now);
   this->has_result_ = true;
+  if (this->last_.valid)
+    this->time_this_boot_ = !clock_valid();
   const NumberResult &res = this->last_;
 
   ESP_LOGI(TAG, "'%s': raw %s, value %s, %s", this->name_.c_str(), res.raw.c_str(),
@@ -159,7 +188,12 @@ void MeterNumber::process(ModelType digit_type, ModelType analog_type, time_t no
       this->save_previous_value_();
 #ifdef USE_SENSOR
     if (this->value_sensor_ != nullptr) {
-      if (!this->value_sensor_->has_accuracy_decimals())
+      if (!this->decimals_checked_) {
+        this->decimals_checked_ = true;
+        this->decimals_from_yaml_ = this->value_sensor_->has_accuracy_decimals();
+      }
+      // follows decimal_shift changes from the web interface without a restart
+      if (!this->decimals_from_yaml_)
         this->value_sensor_->set_accuracy_decimals(res.decimals < 0 ? 0 : res.decimals);
       this->value_sensor_->publish_state(res.value);
     }
@@ -210,7 +244,47 @@ struct ParsedConfig {
   int search_y{20};
   uint32_t max_age_s{12 * 3600};
   std::vector<NumberDef> numbers;
+  CameraSettings camera;
 };
+
+/// "camera" object of the configuration: only the keys present are applied, each clamped to its range.
+static void parse_camera(JsonObjectConst c, CameraSettings &out) {
+  if (c.isNull())
+    return;
+  auto get = [&](const char *key, int &dst, int lo, int hi) {
+    JsonVariantConst v = c[key];
+    if (v.is<bool>())
+      dst = v.as<bool>() ? 1 : 0;
+    else if (v.is<int>())
+      dst = std::max(lo, std::min(hi, v.as<int>()));
+  };
+  get("brightness", out.brightness, -2, 2);
+  get("contrast", out.contrast, -2, 2);
+  get("saturation", out.saturation, -2, 2);
+  get("sharpness", out.sharpness, -2, 2);
+  get("special_effect", out.special_effect, 0, 6);
+  get("hmirror", out.hmirror, 0, 1);
+  get("vflip", out.vflip, 0, 1);
+  get("aec", out.aec, 0, 1);
+  get("aec2", out.aec2, 0, 1);
+  get("ae_level", out.ae_level, -2, 2);
+  get("aec_value", out.aec_value, 0, 1200);
+  get("agc", out.agc, 0, 1);
+  get("agc_gain", out.agc_gain, 0, 30);
+  get("gain_ceiling", out.gain_ceiling, 0, 6);
+  get("wb_mode", out.wb_mode, 0, 4);
+  get("jpeg_quality", out.jpeg_quality, 6, 63);
+  get("awb", out.awb, 0, 1);
+  get("awb_gain", out.awb_gain, 0, 1);
+  get("bpc", out.bpc, 0, 1);
+  get("wpc", out.wpc, 0, 1);
+  get("raw_gma", out.raw_gma, 0, 1);
+  get("lenc", out.lenc, 0, 1);
+  get("dcw", out.dcw, 0, 1);
+  get("denoise", out.denoise, 0, 8);
+  get("capture_delay", out.capture_delay, 0, 10000);
+  get("flash", out.flash, 0, 100);
+}
 
 static AlignmentAlgorithm parse_algo(const std::string &s) {
   if (s == "high_accuracy")
@@ -260,8 +334,9 @@ static bool parse_config(const std::string &json, ParsedConfig &cfg, std::string
   cfg.max_age_s = (uint32_t) ((root["previous_value_max_age"] | 720) * 60);
   JsonObjectConst align = root["alignment"];
   cfg.algo = parse_algo(align["algorithm"] | "default");
-  cfg.search_x = align["search_x"] | 20;
-  cfg.search_y = align["search_y"] | 20;
+  // 0 or less would search the whole image (tens of seconds per marker)
+  cfg.search_x = std::max(1, std::min(200, align["search_x"] | 20));
+  cfg.search_y = std::max(1, std::min(200, align["search_y"] | 20));
 
   for (JsonObjectConst n : root["numbers"].as<JsonArrayConst>()) {
     ParsedConfig::NumberDef def;
@@ -285,6 +360,7 @@ static bool parse_config(const std::string &json, ParsedConfig &cfg, std::string
     c.check_digit_increase_consistency = n["check_digit_increase_consistency"] | false;
     cfg.numbers.push_back(std::move(def));
   }
+  parse_camera(root["camera"], cfg.camera);
   return true;
 }
 
@@ -300,6 +376,8 @@ bool AiOnTheEdge::apply_config_(const std::string &json, std::string *error) {
   this->search_x_ = cfg.search_x;
   this->search_y_ = cfg.search_y;
   this->max_age_s_ = cfg.max_age_s;
+  this->camera_settings_ = cfg.camera;
+  this->camera_settings_dirty_ = true;  // applied by loop(), the camera driver is not thread safe
   for (auto &m : this->markers_) {
     m.fast_x = m.fast_y = -1;
   }
@@ -326,7 +404,10 @@ bool AiOnTheEdge::apply_config_(const std::string &json, std::string *error) {
       number->evaluator().config = def.cfg;
     }
   }
-  this->config_json_ = json;
+  {
+    Lock lock(this->data_mutex_);  // read by GET /config
+    this->config_json_ = json;
+  }
   return true;
 }
 
@@ -338,6 +419,14 @@ bool AiOnTheEdge::load_config_() {
     if (this->apply_config_(json, &error))
       return true;
     ESP_LOGE(TAG, "Stored configuration is invalid (%s), using defaults", error.c_str());
+  }
+  if (this->default_config_ != nullptr) {
+    std::string error;
+    if (this->apply_config_(this->default_config_, &error)) {
+      ESP_LOGI(TAG, "Using the default configuration from YAML");
+      return false;
+    }
+    ESP_LOGE(TAG, "default_config is invalid: %s", error.c_str());
   }
   // Default: a number entry for every meter, without ROIs
   std::string json = R"({"rotation":0,"alignment":{"algorithm":"default","search_x":20,"search_y":20},"numbers":[)";
@@ -356,10 +445,14 @@ bool AiOnTheEdge::load_marker_(int index) {
   char key[16];
   snprintf(key, sizeof(key), "marker%d", index);
   std::vector<uint8_t> data;
-  if (!nvs_read_blob(key, data))
-    return false;
   std::string error;
-  return this->set_marker_(index, data.data(), data.size(), &error);
+  if (nvs_read_blob(key, data))
+    return this->set_marker_(index, data.data(), data.size(), &error);
+  if (this->default_marker_[index] != nullptr) {
+    ESP_LOGI(TAG, "Using default marker %d from YAML", index);
+    return this->set_marker_(index, this->default_marker_[index], this->default_marker_len_[index], &error);
+  }
+  return false;
 }
 
 bool AiOnTheEdge::set_marker_(int index, const uint8_t *body, size_t len, std::string *error) {
@@ -377,6 +470,7 @@ bool AiOnTheEdge::set_marker_(int index, const uint8_t *body, size_t len, std::s
     *error = "marker data has the wrong size";
     return false;
   }
+  Lock lock(this->data_mutex_);  // read by GET /marker
   ReferenceMarker &m = this->markers_[index];
   if (!m.image.allocate(hdr.width, hdr.height)) {
     *error = "out of memory";
@@ -387,6 +481,82 @@ bool AiOnTheEdge::set_marker_(int index, const uint8_t *body, size_t len, std::s
   m.target_y = hdr.y;
   m.fast_x = m.fast_y = -1;
   return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Camera settings (expert mode)
+// ---------------------------------------------------------------------------------------------
+
+bool AiOnTheEdge::camera_settings_supported_() const {
+#ifdef AIOTE_ESP32_CAMERA
+  return this->esp32_camera_ != nullptr && esp_camera_sensor_get() != nullptr;
+#else
+  return false;
+#endif
+}
+
+void AiOnTheEdge::apply_camera_settings_() {
+  const CameraSettings &c = this->camera_settings_;
+  constexpr int U = CameraSettings::UNSET;
+  if (c.flash != U)
+    this->flash_brightness_ = c.flash / 100.0f;
+#ifdef AIOTE_ESP32_CAMERA
+  auto *cam = this->esp32_camera_;
+  if (cam == nullptr)
+    return;
+  if (c.brightness != U)
+    cam->set_brightness(c.brightness);
+  if (c.contrast != U)
+    cam->set_contrast(c.contrast);
+  if (c.saturation != U)
+    cam->set_saturation(c.saturation);
+  if (c.special_effect != U)
+    cam->set_special_effect((esp32_camera::ESP32SpecialEffect) c.special_effect);
+  if (c.hmirror != U)
+    cam->set_horizontal_mirror(c.hmirror);
+  if (c.vflip != U)
+    cam->set_vertical_flip(c.vflip);
+  if (c.aec != U)
+    cam->set_aec_mode(c.aec ? esp32_camera::ESP32_GC_MODE_AUTO : esp32_camera::ESP32_GC_MODE_MANU);
+  if (c.aec2 != U)
+    cam->set_aec2(c.aec2);
+  if (c.ae_level != U)
+    cam->set_ae_level(c.ae_level);
+  if (c.aec_value != U)
+    cam->set_aec_value(c.aec_value);
+  if (c.agc != U)
+    cam->set_agc_mode(c.agc ? esp32_camera::ESP32_GC_MODE_AUTO : esp32_camera::ESP32_GC_MODE_MANU);
+  if (c.agc_gain != U)
+    cam->set_agc_value(c.agc_gain);
+  if (c.gain_ceiling != U)
+    cam->set_agc_gain_ceiling((esp32_camera::ESP32AgcGainCeiling) c.gain_ceiling);
+  if (c.wb_mode != U)
+    cam->set_wb_mode((esp32_camera::ESP32WhiteBalanceMode) c.wb_mode);
+  if (c.jpeg_quality != U)
+    cam->set_jpeg_quality(c.jpeg_quality);
+  if (c.capture_delay != U)
+    cam->set_capture_delay(c.capture_delay);
+  cam->update_camera_parameters();
+
+  // Registers esp32_camera has no setter for; a sensor that does not support one returns an error
+  sensor_t *s = esp_camera_sensor_get();
+  if (s == nullptr)
+    return;
+  auto set = [s](int v, int (*fn)(sensor_t *, int)) {
+    if (v != U && fn != nullptr)
+      fn(s, v);
+  };
+  set(c.awb, s->set_whitebal);
+  set(c.awb_gain, s->set_awb_gain);
+  set(c.bpc, s->set_bpc);
+  set(c.wpc, s->set_wpc);
+  set(c.raw_gma, s->set_raw_gma);
+  set(c.lenc, s->set_lenc);
+  set(c.dcw, s->set_dcw);
+  set(c.denoise, s->set_denoise);
+  set(c.sharpness, s->set_sharpness);
+  ESP_LOGD(TAG, "Camera settings applied");
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -412,6 +582,18 @@ void AiOnTheEdge::setup() {
     return;
   }
 
+  this->store_mutex_ = xSemaphoreCreateMutex();
+  if (this->model_storage_ == ModelStorage::FLASH) {
+    if (!this->store_.begin_flash("models"))
+      ESP_LOGW(TAG, "Model upload not available: %s (see README, partition table)", this->store_.error().c_str());
+  } else if (this->model_storage_ == ModelStorage::SD_CARD) {
+    if (!this->store_.begin_sd_card())
+      ESP_LOGW(TAG, "Model upload not available: %s", this->store_.error().c_str());
+  }
+  this->select_model_(0);
+  this->select_model_(1);
+  this->network_.setup();
+
   this->load_config_();
   this->load_marker_(0);
   this->load_marker_(1);
@@ -419,6 +601,18 @@ void AiOnTheEdge::setup() {
     this->numbers_[i]->load_previous_value(i, this->max_age_s_);
 
   this->camera_->add_listener(this);
+#if defined(AIOTE_ESP32_CAMERA) && defined(AIOTE_FLASH_LIGHT)
+  // The capture callback of esp32_camera runs the flash: on, capture_delay, picture, off
+  if (this->esp32_camera_ != nullptr && this->flash_light_ != nullptr) {
+    this->esp32_camera_->add_on_capture_callback([this](bool start) {
+      auto call = start && this->flash_brightness_ > 0 ? this->flash_light_->turn_on() : this->flash_light_->turn_off();
+      if (start && this->flash_brightness_ > 0)
+        call.set_brightness(this->flash_brightness_);
+      call.set_transition_length(0);
+      call.perform();
+    });
+  }
+#endif
 
   // Run the image processing in its own low priority task, so that the main loop stays responsive.
   const BaseType_t core = portNUM_PROCESSORS > 1 ? 1 : 0;
@@ -440,23 +634,32 @@ void AiOnTheEdge::dump_config() {
                 "  Tensor arena: %u bytes\n"
                 "  Digit model: %s\n"
                 "  Analog model: %s\n"
+                "  Model upload: %s\n"
                 "  Meters: %u\n"
                 "  Web interface: http://<device>%s",
                 (unsigned) this->arena_size_, this->digit_model_ ? "yes" : "no", this->analog_model_ ? "yes" : "no",
-                (unsigned) this->numbers_.size(), URL_PREFIX);
+                this->store_.medium_name(), (unsigned) this->numbers_.size(), URL_PREFIX);
   LOG_UPDATE_INTERVAL(this);
 }
 
 void AiOnTheEdge::update() {
   if (this->is_failed())
     return;
-  if (this->state_.load() != FlowState::IDLE) {
-    ESP_LOGW(TAG, "Previous reading still in progress, skipping");
+  FlowState idle = FlowState::IDLE;
+  if (!this->state_.compare_exchange_strong(idle, FlowState::WAITING_FOR_IMAGE)) {
+    if (idle == FlowState::UPDATING_MODEL) {
+      ESP_LOGW(TAG, "A model is being uploaded, skipping the reading");
+    } else if (idle == FlowState::PROCESSING) {
+      // the task cannot be interrupted safely; make a hang visible at least
+      ESP_LOGW(TAG, "Previous reading still in progress (processing for %" PRIu32 " s, %s), skipping",
+               (millis() - this->start_time_) / 1000, this->status_.load());
+    } else {
+      ESP_LOGW(TAG, "Previous reading still in progress, skipping");
+    }
     return;
   }
   ESP_LOGD(TAG, "Requesting image");
   this->request_time_ = millis();
-  this->state_ = FlowState::WAITING_FOR_IMAGE;
   this->set_status_("taking picture");
   // The web requester uses the capture delay (flash light) of esp32_camera, the idle requester does not.
   this->camera_->request_image(camera::WEB_REQUESTER);
@@ -465,30 +668,69 @@ void AiOnTheEdge::update() {
 void AiOnTheEdge::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
   if (this->state_.load() != FlowState::WAITING_FOR_IMAGE || !image->was_requested_by(camera::WEB_REQUESTER))
     return;
-  size_t len = image->get_data_length();
+  const size_t len = image->get_data_length();
   {
     Lock lock(this->data_mutex_);
-    if (this->jpeg_capacity_ < len) {
-      heap_caps_free(this->jpeg_);
-      size_t cap = len + 16 * 1024;
-      this->jpeg_ = (uint8_t *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-      this->jpeg_capacity_ = this->jpeg_ != nullptr ? cap : 0;
+    SharedJpeg &raw = this->raw_jpeg_;
+    // A buffer still referenced by a web request that is sending it is left alone: take a new one
+    if (raw.data == nullptr || raw.capacity < len || raw.data.use_count() > 1) {
+      raw.data.reset();
+      const size_t cap = len + 16 * 1024;
+      auto *buf = (uint8_t *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      raw.data = std::shared_ptr<uint8_t>(buf, [](uint8_t *p) { heap_caps_free(p); });
+      raw.capacity = buf != nullptr ? cap : 0;
+      raw.len = 0;
     }
-    if (this->jpeg_ == nullptr) {
+    if (raw.data == nullptr) {
       this->error_ = "out of memory";
       this->state_ = FlowState::FAILED;
       return;
     }
-    memcpy(this->jpeg_, image->get_data_buffer(), len);
-    this->jpeg_len_ = len;
+    memcpy(raw.data.get(), image->get_data_buffer(), len);
+    raw.len = len;
   }
   this->start_time_ = millis();
+  this->times_ = StageTimes();
+  this->times_.wait = this->start_time_ - this->request_time_;
   this->state_ = FlowState::PROCESSING;
   xTaskNotifyGive(this->task_);
 }
 
 void AiOnTheEdge::loop() {
+  this->network_.loop();
   FlowState state = this->state_.load();
+
+  // a finished upload (or deleted model) is taken into use here, where no reading can run
+  if (state == FlowState::UPDATING_MODEL) {
+    bool done = false;
+    if (this->select_pending_.load() != 0 && xSemaphoreTake(this->store_mutex_, 0) == pdTRUE) {
+      const uint8_t pending = this->select_pending_.exchange(0);
+      for (int slot = 0; slot < 2; slot++) {
+        if (pending & (1 << slot))
+          this->select_model_(slot);
+      }
+      done = this->upload_slot_ < 0;
+      xSemaphoreGive(this->store_mutex_);
+    } else if (millis() - this->upload_last_.load() > 30000 && xSemaphoreTake(this->store_mutex_, 0) == pdTRUE) {
+      // the connection broke off: the web server then never calls handleRequest
+      if (this->upload_slot_ >= 0) {
+        ESP_LOGW(TAG, "Model upload timed out");
+        this->store_.write_abort();
+        this->select_model_(this->upload_slot_);
+        this->upload_slot_ = -1;
+      }
+      done = true;
+      xSemaphoreGive(this->store_mutex_);
+    }
+    if (done) {
+      FlowState updating = FlowState::UPDATING_MODEL;
+      this->state_.compare_exchange_strong(updating, FlowState::IDLE);
+      this->set_status_("idle");
+      this->status_dirty_ = true;
+    }
+  }
+  if (this->status_dirty_.exchange(false))
+    this->update_status_json_();
 
   if (state == FlowState::WAITING_FOR_IMAGE && millis() - this->request_time_ > this->image_timeout_) {
     this->error_ = "no image from the camera";
@@ -498,48 +740,88 @@ void AiOnTheEdge::loop() {
   if (state == FlowState::DONE || state == FlowState::FAILED)
     this->finish_round_();
 
-  // Changes from the web interface are applied while no reading is in progress
-  if (this->state_.load() == FlowState::IDLE) {
+  if (this->camera_settings_dirty_ && this->state_.load() == FlowState::IDLE) {
+    // the sensor exists only after the setup of the camera, which may come after ours
+    bool esp32_cam = false;
+#ifdef AIOTE_ESP32_CAMERA
+    esp32_cam = this->esp32_camera_ != nullptr;
+#endif
+    if (!esp32_cam || this->camera_settings_supported_()) {
+      this->camera_settings_dirty_ = false;
+      this->apply_camera_settings_();
+    }
+  }
+
+  // Changes from the web interface are applied while no reading is in progress. They are taken
+  // over under the lock (never waiting for it), then applied and stored without holding it.
+  if (this->state_.load() == FlowState::IDLE && xSemaphoreTake(this->data_mutex_, 0) == pdTRUE) {
+    std::string config;
+    uint32_t config_seq = 0;
+    const bool has_config = this->has_pending_config_;
+    if (has_config) {
+      config = this->pending_config_;  // stays pending (served by GET /config) until applied
+      config_seq = this->pending_config_seq_;
+    }
+    PsramBytes markers[2];
+    for (int i = 0; i < 2; i++)
+      markers[i].swap(this->pending_marker_[i]);
+    std::vector<std::pair<std::string, double>> prevalues;
+    prevalues.swap(this->pending_prevalues_);
+    const bool trigger = this->pending_trigger_;
+    this->pending_trigger_ = false;
+    std::string network;
+    if (this->has_pending_network_) {
+      network.swap(this->pending_network_);
+      this->has_pending_network_ = false;
+    }
+    xSemaphoreGive(this->data_mutex_);
+
+    if (!network.empty()) {
+      NetworkSettings settings;
+      std::string error;
+      if (this->network_.parse(network, settings, &error)) {
+        Lock lock(this->data_mutex_);  // read by GET /device
+        this->network_.set(settings, network);
+        ESP_LOGI(TAG, "Network settings stored");
+      } else {
+        ESP_LOGE(TAG, "Network settings rejected: %s", error.c_str());
+      }
+    }
+
     bool changed = false;
-    bool trigger = false;
-    {
+    if (has_config) {
+      std::string error;
+      if (this->apply_config_(config, &error)) {
+        this->store_blob_("config", config.data(), config.size());
+        ESP_LOGI(TAG, "New configuration stored");
+      } else {
+        ESP_LOGE(TAG, "Configuration rejected: %s", error.c_str());
+      }
       Lock lock(this->data_mutex_);
-      if (this->has_pending_config_) {
-        std::string error;
-        if (this->apply_config_(this->pending_config_, &error)) {
-          this->store_blob_("config", this->config_json_.data(), this->config_json_.size());
-          ESP_LOGI(TAG, "New configuration stored");
-        } else {
-          ESP_LOGE(TAG, "Configuration rejected: %s", error.c_str());
-        }
+      if (this->pending_config_seq_ == config_seq) {  // no newer one arrived meanwhile
         this->has_pending_config_ = false;
         this->pending_config_.clear();
-        changed = true;
       }
-      for (int i = 0; i < 2; i++) {
-        if (this->pending_marker_[i].empty())
-          continue;
-        std::string error;
-        auto &data = this->pending_marker_[i];
-        if (this->set_marker_(i, data.data(), data.size(), &error)) {
-          char key[16];
-          snprintf(key, sizeof(key), "marker%d", i);
-          this->store_blob_(key, data.data(), data.size());
-          ESP_LOGI(TAG, "Alignment marker %d stored", i);
-        } else {
-          ESP_LOGE(TAG, "Marker %d rejected: %s", i, error.c_str());
-        }
-        data.clear();
-        changed = true;
+      changed = true;
+    }
+    for (int i = 0; i < 2; i++) {
+      if (markers[i].empty())
+        continue;
+      std::string error;
+      if (this->set_marker_(i, markers[i].data(), markers[i].size(), &error)) {
+        char key[16];
+        snprintf(key, sizeof(key), "marker%d", i);
+        this->store_blob_(key, markers[i].data(), markers[i].size());
+        ESP_LOGI(TAG, "Alignment marker %d stored", i);
+      } else {
+        ESP_LOGE(TAG, "Marker %d rejected: %s", i, error.c_str());
       }
-      for (auto &pv : this->pending_prevalues_) {
-        if (auto *n = this->get_number(pv.first))
-          n->set_previous_value(pv.second, ::time(nullptr));
-        changed = true;
-      }
-      this->pending_prevalues_.clear();
-      trigger = this->pending_trigger_;
-      this->pending_trigger_ = false;
+      changed = true;
+    }
+    for (auto &pv : prevalues) {
+      if (auto *n = this->get_number(pv.first))
+        n->set_previous_value(pv.second, ::time(nullptr));
+      changed = true;
     }
     if (changed)
       this->update_status_json_();
@@ -602,9 +884,17 @@ void AiOnTheEdge::processing_task_(void *arg) {
 }
 
 bool AiOnTheEdge::decode_image_() {
-  Lock lock(this->data_mutex_);
+  // Keep a reference instead of holding the lock during the decode: the buffer is not written while
+  // it is referenced (see on_camera_image)
+  std::shared_ptr<uint8_t> jpeg;
+  size_t len;
+  {
+    Lock lock(this->data_mutex_);
+    jpeg = this->raw_jpeg_.data;
+    len = this->raw_jpeg_.len;
+  }
   int w = 0, h = 0;
-  if (!jpeg_dimensions(this->jpeg_, this->jpeg_len_, &w, &h)) {
+  if (jpeg == nullptr || !jpeg_dimensions(jpeg.get(), len, &w, &h)) {
     this->error_ = "invalid JPEG image";
     return false;
   }
@@ -612,21 +902,27 @@ bool AiOnTheEdge::decode_image_() {
     this->error_ = "out of memory for the image";
     return false;
   }
-  if (!fmt2rgb888(this->jpeg_, this->jpeg_len_, PIXFORMAT_JPEG, this->image_.data())) {
+  if (!fmt2rgb888(jpeg.get(), len, PIXFORMAT_JPEG, this->image_.data())) {
     this->error_ = "JPEG decoding failed";
     return false;
   }
-  // esp32-camera decodes to BGR order, the models expect RGB
-  uint8_t *p = this->image_.data();
-  for (size_t i = 0; i < this->image_.size(); i += 3)
-    std::swap(p[i], p[i + 2]);
+  // Note: fmt2rgb888 of esp32-camera 2.x returns R, G, B, as the models expect (verified in the QEMU
+  // emulation: red pointers stay red). fmt2jpg on the other hand expects B, G, R (encode_debug_image_).
   return true;
 }
 
 bool AiOnTheEdge::run_pipeline_() {
+  // times_ is written here and read by loop() only after the state changed to DONE/FAILED
+  uint32_t t = millis();
+  auto lap = [&t](uint32_t &dst) {
+    const uint32_t now = millis();
+    dst = now - t;
+    t = now;
+  };
   this->set_status_("decoding image");
   if (!this->decode_image_())
     return false;
+  lap(this->times_.decode);
   vTaskDelay(1);
 
   const int w = this->image_.width(), h = this->image_.height();
@@ -640,6 +936,7 @@ bool AiOnTheEdge::run_pipeline_() {
     rotate_image(this->image_, this->tmp_, this->rotation_, w / 2.0f, h / 2.0f, this->antialiasing_, this->flip_);
     vTaskDelay(1);
   }
+  lap(this->times_.rotate);
 
   this->alignment_ = AlignmentResult();
   if (this->align_algo_ != AlignmentAlgorithm::OFF && this->markers_[0].image.valid() &&
@@ -651,17 +948,21 @@ bool AiOnTheEdge::run_pipeline_() {
              this->alignment_.angle);
     vTaskDelay(1);
   }
+  lap(this->times_.align);
 
   this->set_status_("encoding image");
   this->encode_debug_image_();
+  lap(this->times_.encode);
   vTaskDelay(1);
 
   this->set_status_("reading digits");
   if (!this->run_model_(this->digit_model_.get(), true))
     return false;
+  lap(this->times_.digits);
   this->set_status_("reading analog pointers");
   if (!this->run_model_(this->analog_model_.get(), false))
     return false;
+  lap(this->times_.analogs);
   return true;
 }
 
@@ -685,7 +986,11 @@ bool AiOnTheEdge::run_model_(CnnModel *model, bool digits) {
         this->error_ = "out of memory for the ROI";
         return false;
       }
-      cut_and_resize(this->image_, roi->x, roi->y, roi->width, roi->height, roi->image);
+      if (!cut_and_resize(this->image_, roi->x, roi->y, roi->width, roi->height, roi->image)) {
+        model->unload();
+        this->error_ = "out of memory for resizing a ROI";
+        return false;
+      }
       roi->result = model->evaluate(roi->image, roi->ccw);
       vTaskDelay(1);
     }
@@ -712,10 +1017,11 @@ void AiOnTheEdge::encode_debug_image_() {
     ESP_LOGW(TAG, "Encoding the aligned image failed");
     return;
   }
+  std::shared_ptr<uint8_t> jpeg(out, [](uint8_t *p) { free(p); });
   Lock lock(this->data_mutex_);
-  free(this->aligned_jpeg_);
-  this->aligned_jpeg_ = out;
-  this->aligned_jpeg_len_ = out_len;
+  this->aligned_jpeg_.data = std::move(jpeg);  // a request still sending the old one keeps it alive
+  this->aligned_jpeg_.len = out_len;
+  this->aligned_jpeg_.capacity = out_len;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -753,6 +1059,61 @@ void AiOnTheEdge::update_status_json_() {
     }
   }
 
+  // expert view: stage durations, memory, camera
+  JsonObject times = doc["times"].to<JsonObject>();
+  times["wait"] = this->times_.wait;
+  times["decode"] = this->times_.decode;
+  times["rotate"] = this->times_.rotate;
+  times["align"] = this->times_.align;
+  times["encode"] = this->times_.encode;
+  times["digits"] = this->times_.digits;
+  times["analogs"] = this->times_.analogs;
+  JsonObject heap = doc["heap"].to<JsonObject>();
+  heap["internal_free"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  heap["internal_largest"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  heap["psram_free"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  heap["psram_largest"] = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+  JsonObject cam = doc["camera"].to<JsonObject>();
+  cam["settings"] = this->camera_settings_supported_();
+  bool flash = false;
+#ifdef AIOTE_FLASH_LIGHT
+  flash = this->flash_light_ != nullptr;
+#endif
+  cam["flash"] = flash;
+  cam["flash_brightness"] = (int) lroundf(this->flash_brightness_ * 100);
+#ifdef AIOTE_ESP32_CAMERA
+  // current sensor values, shown for the settings that are not overridden
+  if (sensor_t *s = this->camera_settings_supported_() ? esp_camera_sensor_get() : nullptr) {
+    const camera_status_t &st = s->status;
+    JsonObject o = cam["sensor"].to<JsonObject>();
+    o["pid"] = s->id.PID;
+    o["brightness"] = st.brightness;
+    o["contrast"] = st.contrast;
+    o["saturation"] = st.saturation;
+    o["sharpness"] = st.sharpness;
+    o["denoise"] = st.denoise;
+    o["special_effect"] = st.special_effect;
+    o["wb_mode"] = st.wb_mode;
+    o["awb"] = st.awb;
+    o["awb_gain"] = st.awb_gain;
+    o["aec"] = st.aec;
+    o["aec2"] = st.aec2;
+    o["ae_level"] = st.ae_level;
+    o["aec_value"] = st.aec_value;
+    o["agc"] = st.agc;
+    o["agc_gain"] = st.agc_gain;
+    o["gain_ceiling"] = st.gainceiling;
+    o["bpc"] = st.bpc;
+    o["wpc"] = st.wpc;
+    o["raw_gma"] = st.raw_gma;
+    o["lenc"] = st.lenc;
+    o["hmirror"] = st.hmirror;
+    o["vflip"] = st.vflip;
+    o["dcw"] = st.dcw;
+    o["jpeg_quality"] = st.quality;
+  }
+#endif
+
   JsonObject models = doc["models"].to<JsonObject>();
   auto add_model = [&](const char *key, CnnModel *m) {
     if (m == nullptr)
@@ -762,9 +1123,14 @@ void AiOnTheEdge::update_status_json_() {
     o["input_width"] = m->input_width();
     o["input_height"] = m->input_height();
     o["arena_used"] = m->arena_used();
+    const int slot = m == this->digit_model_.get() ? 0 : 1;
+    o["name"] = this->active_name_[slot];
+    o["source"] = this->active_source_[slot] == 2 ? "uploaded" : "built-in";
   };
   add_model("digit", this->digit_model_.get());
   add_model("analog", this->analog_model_.get());
+  this->network_.status_json(doc["network"].to<JsonObject>());
+  doc["time_valid"] = clock_valid();
 
   JsonArray numbers = doc["numbers"].to<JsonArray>();
   for (auto *n : this->numbers_) {
@@ -779,6 +1145,8 @@ void AiOnTheEdge::update_status_json_() {
       o["error"] = r.error;
       if (r.rate_valid)
         o["rate"] = r.rate;
+      if (r.valid)
+        o["change"] = r.change;
     }
     JsonArray d = o["digits"].to<JsonArray>();
     for (auto &roi : n->digits())
@@ -798,6 +1166,178 @@ void AiOnTheEdge::update_status_json_() {
 // Web interface
 // ---------------------------------------------------------------------------------------------
 
+/// Caller holds store_mutex_; runs while no reading is in progress.
+void AiOnTheEdge::select_model_(int slot) {
+  const uint8_t *data = nullptr;
+  size_t size = 0;
+  ModelHeader hdr{};
+  Lock lock(this->data_mutex_);
+  auto &model = this->model_slot_(slot);
+  const BuiltinModel &builtin = this->builtin_[slot];
+  if (this->store_.get(slot, &data, &size, &hdr)) {
+    if (model)
+      model->set_data(data, size, ModelType::AUTO);
+    else
+      model = std::make_unique<CnnModel>(data, size, ModelType::AUTO, slot == 0 ? 0.5f : 0.0f);
+    this->active_source_[slot] = 2;
+    this->active_name_[slot] = hdr.name;
+  } else if (builtin.data != nullptr) {
+    if (model && model->data() != builtin.data)
+      model->set_data(builtin.data, builtin.size, builtin.type);
+    this->active_source_[slot] = 1;
+    this->active_name_[slot] = builtin.name;
+  } else {
+    model.reset();
+    this->active_source_[slot] = 0;
+    this->active_name_[slot].clear();
+  }
+  if (this->active_source_[slot] != 0)
+    ESP_LOGI(TAG, "%s model: %s (%s)", slot == 0 ? "Digit" : "Analog", this->active_name_[slot].c_str(),
+             this->active_source_[slot] == 2 ? "uploaded" : "built-in");
+}
+
+/// "/model/digit", "/model/analog" (+ "/delete") -> slot, or -1
+static int model_route(const char *route, bool *del) {
+  *del = false;
+  if (strncmp(route, "/model/", 7) != 0)
+    return -1;
+  const char *r = route + 7;
+  int slot = -1;
+  if (strncmp(r, "digit", 5) == 0) {
+    slot = 0;
+    r += 5;
+  } else if (strncmp(r, "analog", 6) == 0) {
+    slot = 1;
+    r += 6;
+  }
+  if (slot < 0)
+    return -1;
+  if (*r == '\0')
+    return slot;
+  if (strcmp(r, "/delete") == 0) {
+    *del = true;
+    return slot;
+  }
+  return -1;
+}
+
+/// Web server task: the model is written while it arrives (up to a few 100 kB, never held in RAM).
+void AiOnTheEdge::model_upload_body_(int slot, const uint8_t *data, size_t len, size_t index, size_t total) {
+  Lock lock(this->store_mutex_);
+  this->upload_last_ = millis();
+  if (index == 0) {
+    if (this->upload_slot_ >= 0) {  // an earlier upload that broke off
+      this->store_.write_abort();
+      this->select_pending_ |= 1 << this->upload_slot_;
+      this->upload_slot_ = -1;
+    }
+    this->upload_error_.clear();
+    this->upload_header_len_ = 0;
+    if (this->state_.load() != FlowState::UPDATING_MODEL) {
+      FlowState idle = FlowState::IDLE;
+      if (!this->state_.compare_exchange_strong(idle, FlowState::UPDATING_MODEL)) {
+        this->upload_error_ = "a reading is in progress, try again in a moment";
+        return;
+      }
+    }
+    this->set_status_("updating model");
+    this->status_dirty_ = true;
+    this->upload_slot_ = slot;
+  }
+  if (this->upload_slot_ != slot || !this->upload_error_.empty())
+    return;
+
+  size_t used = 0;
+  if (this->upload_header_len_ < sizeof(ModelHeader)) {
+    used = std::min(len, sizeof(ModelHeader) - this->upload_header_len_);
+    memcpy(this->upload_header_ + this->upload_header_len_, data, used);
+    this->upload_header_len_ += used;
+    if (this->upload_header_len_ < sizeof(ModelHeader))
+      return;
+    ModelHeader hdr;
+    memcpy(&hdr, this->upload_header_, sizeof(hdr));
+    if (hdr.slot != slot) {
+      this->upload_error_ = "the header is for the other model";
+      return;
+    }
+    if (total != sizeof(ModelHeader) + hdr.size) {
+      this->upload_error_ = "the size in the header does not match the upload";
+      return;
+    }
+    if (!this->store_.write_begin(hdr, &this->upload_error_))
+      return;
+  }
+  if (used < len)
+    this->store_.write(data + used, len - used, &this->upload_error_);
+}
+
+void AiOnTheEdge::model_upload_end_(AsyncWebServerRequest *request, int slot) {
+  std::string error;
+  {
+    Lock lock(this->store_mutex_);
+    if (this->upload_slot_ != slot) {
+      error = this->upload_error_.empty() ? "no upload in progress" : this->upload_error_;
+      request->send(409, "text/plain", error.c_str());
+      return;
+    }
+    error = this->upload_error_;
+    if (error.empty() && this->upload_header_len_ < sizeof(ModelHeader))
+      error = "no model header";
+    if (error.empty())
+      this->store_.write_end(&error);
+    else
+      this->store_.write_abort();
+    this->upload_slot_ = -1;
+    this->select_pending_ |= 1 << slot;  // the main loop takes it into use and ends UPDATING_MODEL
+  }
+  if (!error.empty()) {
+    ESP_LOGE(TAG, "Model upload failed: %s", error.c_str());
+    request->send(400, "text/plain", error.c_str());
+    return;
+  }
+  request->send(200, "application/json", "{\"ok\":true}");
+}
+
+void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
+  JsonDocument doc;
+  {
+    Lock store_lock(this->store_mutex_);
+    Lock lock(this->data_mutex_);
+    JsonObject models = doc["models"].to<JsonObject>();
+    models["storage"] = this->store_.medium_name();
+    if (this->store_.medium() == ModelMedium::NONE && this->model_storage_ != ModelStorage::NONE)
+      models["error"] = this->store_.error();
+    models["busy"] = this->state_.load() != FlowState::IDLE;
+    for (int slot = 0; slot < 2; slot++) {
+      JsonObject o = models[slot == 0 ? "digit" : "analog"].to<JsonObject>();
+      o["capacity"] = this->store_.capacity(slot);
+      o["active"] = this->active_source_[slot] == 2 ? "uploaded" : this->active_source_[slot] == 1 ? "built-in" : "none";
+      if (this->builtin_[slot].data != nullptr) {
+        JsonObject b = o["builtin"].to<JsonObject>();
+        b["name"] = this->builtin_[slot].name;
+        b["size"] = this->builtin_[slot].size;
+      }
+      ModelHeader hdr;
+      size_t size;
+      if (this->store_.get(slot, nullptr, &size, &hdr)) {
+        JsonObject u = o["uploaded"].to<JsonObject>();
+        u["name"] = hdr.name;
+        u["size"] = hdr.size;
+        u["crc32"] = hdr.crc32;
+        u["type"] = model_type_to_string((ModelType) hdr.type);
+        u["input_width"] = hdr.input_width;
+        u["input_height"] = hdr.input_height;
+      }
+    }
+    this->network_.to_json(doc["network"].to<JsonObject>());
+  }
+  std::string json;
+  serializeJson(doc, json);
+  auto *response = request->beginResponse(200, "application/json", (const uint8_t *) json.data(), json.size());
+  response->addHeader("Cache-Control", "no-store");
+  request->send(response);
+}
+
 static bool get_path(AsyncWebServerRequest *request, char *buf, size_t size) {
   char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
   StringRef url = request->url_to(url_buf);
@@ -816,24 +1356,43 @@ bool AiOnTheEdge::canHandle(AsyncWebServerRequest *request) const {
 }
 
 void AiOnTheEdge::handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+  char path[64];
+  get_path(request, path, sizeof(path));
+  bool del;
+  const int slot = model_route(path + strlen(URL_PREFIX), &del);
+  if (slot >= 0 && !del) {
+    this->model_upload_body_(slot, data, len, index, total);
+    return;
+  }
   if (index == 0) {
     this->body_.clear();
-    if (total <= MAX_BODY_SIZE)
+    this->body_.shrink_to_fit();
+    this->body_overflow_ = total > MAX_BODY_SIZE;
+    if (!this->body_overflow_)
       this->body_.reserve(total);
   }
-  if (this->body_.size() + len <= MAX_BODY_SIZE)
-    this->body_.insert(this->body_.end(), data, data + len);
+  if (this->body_overflow_ || this->body_.size() + len > MAX_BODY_SIZE) {
+    this->body_overflow_ = true;  // rejected in handleRequest
+    return;
+  }
+  this->body_.insert(this->body_.end(), data, data + len);
 }
 
 void AiOnTheEdge::send_jpeg_(AsyncWebServerRequest *request, bool raw) {
-  Lock lock(this->data_mutex_);
-  const uint8_t *data = raw ? this->jpeg_ : this->aligned_jpeg_;
-  size_t len = raw ? this->jpeg_len_ : this->aligned_jpeg_len_;
+  // Sending takes as long as the client needs: hold a reference, not the lock
+  std::shared_ptr<uint8_t> data;
+  size_t len;
+  {
+    Lock lock(this->data_mutex_);
+    const SharedJpeg &j = raw ? this->raw_jpeg_ : this->aligned_jpeg_;
+    data = j.data;
+    len = j.len;
+  }
   if (data == nullptr || len == 0) {
     request->send(404, "text/plain", "No image yet, take a picture first");
     return;
   }
-  auto *response = request->beginResponse(200, "image/jpeg", data, len);
+  auto *response = request->beginResponse(200, "image/jpeg", data.get(), len);
   response->addHeader("Cache-Control", "no-store");
   request->send(response);
 }
@@ -846,41 +1405,97 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
 
   if (!post) {
     if (route[0] == '\0' || strcmp(route, "/") == 0) {
-      request->send(request->beginResponse(200, "text/html", this->web_page_, this->web_page_size_));
+      // the page is stored gzip compressed (see __init__.py)
+      auto *response = request->beginResponse(200, "text/html", this->web_page_, this->web_page_size_);
+      response->addHeader("Content-Encoding", "gzip");
+      response->addHeader("Cache-Control", "no-cache");
+      request->send(response);
     } else if (strcmp(route, "/status") == 0) {
-      Lock lock(this->data_mutex_);
-      request->send(200, "application/json", this->status_json_.c_str());
+      std::string json;
+      {
+        Lock lock(this->data_mutex_);
+        json = this->status_json_;
+      }
+      auto *response = request->beginResponse(200, "application/json", (const uint8_t *) json.data(), json.size());
+      response->addHeader("Cache-Control", "no-store");
+      request->send(response);
     } else if (strcmp(route, "/config") == 0) {
-      Lock lock(this->data_mutex_);
-      std::string cfg = this->has_pending_config_ ? this->pending_config_ : this->config_json_;
-      request->send(200, "application/json", cfg.c_str());
+      std::string json;
+      {
+        Lock lock(this->data_mutex_);
+        json = this->has_pending_config_ ? this->pending_config_ : this->config_json_;
+      }
+      auto *response = request->beginResponse(200, "application/json", (const uint8_t *) json.data(), json.size());
+      response->addHeader("Cache-Control", "no-store");
+      request->send(response);
+    } else if (strcmp(route, "/device") == 0) {
+      this->send_device_info_(request);
     } else if (strcmp(route, "/image.jpg") == 0) {
       this->send_jpeg_(request, false);
     } else if (strcmp(route, "/raw.jpg") == 0) {
       this->send_jpeg_(request, true);
     } else if (strcmp(route, "/marker0") == 0 || strcmp(route, "/marker1") == 0) {
       int i = route[7] - '0';
-      Lock lock(this->data_mutex_);
-      ReferenceMarker &m = this->markers_[i];
-      if (!m.image.valid()) {
+      // binary: header + RGB data (rendered by the web page). Copied in PSRAM under the lock, sent
+      // without it; the response does not copy the data again.
+      PsramBytes bin;
+      {
+        Lock lock(this->data_mutex_);
+        ReferenceMarker &m = this->markers_[i];
+        if (m.image.valid()) {
+          MarkerHeader hdr{(uint16_t) m.target_x, (uint16_t) m.target_y, (uint16_t) m.image.width(),
+                           (uint16_t) m.image.height()};
+          bin.resize(sizeof(hdr) + m.image.size());
+          memcpy(bin.data(), &hdr, sizeof(hdr));
+          memcpy(bin.data() + sizeof(hdr), m.image.data(), m.image.size());
+        }
+      }
+      if (bin.empty()) {
         request->send(404, "text/plain", "No marker");
         return;
       }
-      // binary: header + RGB data (rendered by the web page)
-      std::string bin(sizeof(MarkerHeader) + m.image.size(), '\0');
-      MarkerHeader hdr{(uint16_t) m.target_x, (uint16_t) m.target_y, (uint16_t) m.image.width(),
-                       (uint16_t) m.image.height()};
-      memcpy(&bin[0], &hdr, sizeof(hdr));
-      memcpy(&bin[sizeof(hdr)], m.image.data(), m.image.size());
-      request->send(request->beginResponse(200, "application/octet-stream", bin));
+      request->send(request->beginResponse(200, "application/octet-stream", bin.data(), bin.size()));
     } else {
       request->send(404, "text/plain", "Not found");
     }
     return;
   }
 
-  std::vector<uint8_t> body;
+  bool del;
+  const int slot = model_route(route, &del);
+  if (slot >= 0 && !del) {
+    this->model_upload_end_(request, slot);
+    return;
+  }
+  if (slot >= 0) {
+    FlowState idle = FlowState::IDLE;
+    if (!this->state_.compare_exchange_strong(idle, FlowState::UPDATING_MODEL)) {
+      request->send(409, "text/plain", "a reading is in progress, try again in a moment");
+      return;
+    }
+    std::string error;
+    {
+      Lock lock(this->store_mutex_);
+      this->upload_last_ = millis();
+      this->store_.erase(slot, &error);
+      this->select_pending_ |= 1 << slot;
+    }
+    if (!error.empty()) {
+      request->send(400, "text/plain", error.c_str());
+      return;
+    }
+    request->send(200, "application/json", "{\"ok\":true}");
+    return;
+  }
+
+  PsramBytes body;
   body.swap(this->body_);
+  if (this->body_overflow_) {
+    this->body_overflow_ = false;
+    // 400: the ESP-IDF web server maps codes it does not know (like 413) to 500
+    request->send(400, "text/plain", "Request body too large (max. 64 kB)");
+    return;
+  }
 
   if (strcmp(route, "/config") == 0) {
     std::string json(body.begin(), body.end());
@@ -893,6 +1508,7 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
     Lock lock(this->data_mutex_);
     this->pending_config_ = std::move(json);
     this->has_pending_config_ = true;
+    this->pending_config_seq_++;
     request->send(200, "application/json", "{\"ok\":true}");
   } else if (strcmp(route, "/marker0") == 0 || strcmp(route, "/marker1") == 0) {
     int i = route[7] - '0';
@@ -906,6 +1522,18 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
     }
     Lock lock(this->data_mutex_);
     this->pending_marker_[i] = std::move(body);
+    request->send(200, "application/json", "{\"ok\":true}");
+  } else if (strcmp(route, "/network") == 0) {
+    std::string json(body.begin(), body.end());
+    NetworkSettings settings;
+    std::string error;
+    if (!this->network_.parse(json, settings, &error)) {
+      request->send(400, "text/plain", error.c_str());
+      return;
+    }
+    Lock lock(this->data_mutex_);
+    this->pending_network_ = std::move(json);
+    this->has_pending_network_ = true;
     request->send(200, "application/json", "{\"ok\":true}");
   } else if (strcmp(route, "/trigger") == 0) {
     Lock lock(this->data_mutex_);

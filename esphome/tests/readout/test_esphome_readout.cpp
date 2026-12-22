@@ -107,7 +107,23 @@ static void test_negative_rates() {
   TEST_ASSERT_EQUAL_STRING("Neg. Rate - Read: 22017.98 - Raw: 22017.98 - Pre: 22018.09", res.error);
 }
 
+// RATE_CHANGE without a valid rate (no time passed, e.g. clock not set): the absolute change is
+// checked instead of letting any value through
+static void test_max_rate_without_valid_rate() {
+  NumberEvaluator ev;
+  ev.config.use_max_rate = true;
+  ev.config.max_rate_type = RateType::RATE_CHANGE;
+  ev.config.max_rate = 0.5;
+  ev.set_previous_value(10.0, 100);
+  auto res = ev.evaluate(ModelType::DIGIT100, {roi(1.0), roi(2.0)}, ModelType::ANALOG100, {roi(0.0)}, 100);
+  TEST_ASSERT_TRUE(!res.valid);  // 12.0 - 10.0 > 0.5
+  res = ev.evaluate(ModelType::DIGIT100, {roi(1.0), roi(0.0)}, ModelType::ANALOG100, {roi(3.0)}, 100);
+  TEST_ASSERT_EQUAL_STRING("10.3", res.value_str);  // 0.3 <= 0.5
+  TEST_ASSERT_TRUE(!res.rate_valid);
+}
+
 static void run_esphome_readout_tests() {
+  RUN_TEST(test_max_rate_without_valid_rate);
   RUN_TEST(test_negative_rates);
   RUN_TEST(test_previous_value_replaces_n);
   RUN_TEST(test_n_without_previous_value);
