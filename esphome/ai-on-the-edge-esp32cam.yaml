@@ -1,0 +1,154 @@
+# AI-on-the-edge-device as ESPHome firmware for the ESP32-CAM (AI-Thinker).
+#
+# Build:   esphome run ai-on-the-edge-esp32cam.yaml
+# Setup:   open http://<device>/aiote to configure rotation, alignment markers and ROIs.
+substitutions:
+  name: watermeter
+  friendly_name: Water meter
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+external_components:
+  - source:
+      type: local
+      path: components
+  # Without a checkout of this repository:
+  # - source: github://jomjol/AI-on-the-edge-device@ESPHome
+  #   components: [ai_on_the_edge]
+
+esp32:
+  board: esp32cam
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+
+# The image processing needs the 4 MB PSRAM of the ESP32-CAM
+psram:
+  mode: quad
+  speed: 80MHz
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  actions:
+    # Home Assistant action to correct the previous value, e.g. after replacing the meter
+    - action: set_previous_value
+      variables:
+        meter: string
+        value: float
+      then:
+        - ai_on_the_edge.set_previous_value:
+            meter: !lambda "return meter;"
+            value: !lambda "return value;"
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${name} fallback"
+    password: !secret fallback_password
+
+captive_portal:
+
+# Optional: the regular ESPHome web interface on the same port as /aiote
+web_server:
+  port: 80
+
+# Used for the rate calculation and the age of the previous value
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# Flash LED of the ESP32-CAM, switched on while a picture is taken
+output:
+  - platform: ledc
+    id: flash_output
+    pin: GPIO4
+    channel: 2
+
+light:
+  - platform: monochromatic
+    id: flash_light
+    name: Flash
+    output: flash_output
+    default_transition_length: 0s
+    restore_mode: ALWAYS_OFF
+
+esp32_camera:
+  id: cam
+  name: Camera
+  external_clock:
+    pin: GPIO0
+    frequency: 20MHz
+  i2c_pins:
+    sda: GPIO26
+    scl: GPIO27
+  data_pins: [GPIO5, GPIO18, GPIO19, GPIO21, GPIO36, GPIO39, GPIO34, GPIO35]
+  vsync_pin: GPIO25
+  href_pin: GPIO23
+  pixel_clock_pin: GPIO22
+  power_down_pin: GPIO32
+  resolution: 640x480       # the ROIs are defined for this resolution
+  jpeg_quality: 10
+  vertical_flip: false
+  horizontal_mirror: false
+  # Switch on the flash before taking the picture used for the reading
+  capture_delay: 2s
+  on_capture_start:
+    - light.turn_on:
+        id: flash_light
+        brightness: 50%
+  on_capture_end:
+    - light.turn_off: flash_light
+
+ai_on_the_edge:
+  id: meter_reader
+  camera_id: cam
+  update_interval: 5min
+  digit_model:
+    file: models/dig-cont_0900_s3_q.tflite
+    good_threshold: 0.5
+  analog_model:
+    file: models/ana-cont_1500_s2_q.tflite
+  meters:
+    - id: main_meter
+      name: main
+
+sensor:
+  - platform: ai_on_the_edge
+    meter_id: main_meter
+    value:
+      name: Value
+      unit_of_measurement: "m³"
+      device_class: water
+    rate:
+      name: Rate
+      unit_of_measurement: "m³/min"
+  - platform: ai_on_the_edge
+    duration:
+      name: Processing time
+
+text_sensor:
+  - platform: ai_on_the_edge
+    meter_id: main_meter
+    raw:
+      name: Raw value
+    error:
+      name: Error
+  - platform: ai_on_the_edge
+    status:
+      name: Status
+
+button:
+  - platform: template
+    name: Read meter now
+    on_press:
+      - ai_on_the_edge.trigger: meter_reader

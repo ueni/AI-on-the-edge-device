@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-on-the-edge</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#1d2330; --muted:#667085; --line:#d0d5dd; --accent:#1570ef; --ok:#12b76a; --err:#d92d20; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { background:#101828; color:#fff; padding:10px 16px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .st { color:#d0d5dd; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 380px; gap:12px; padding:12px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
+  .card h2 { font-size:15px; margin:0 0 8px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:4px 0; }
+  label { color:var(--muted); }
+  input[type=number] { width:80px; }
+  input, select, button, textarea { font:inherit; }
+  input, select, textarea { border:1px solid var(--line); border-radius:6px; padding:4px 6px; }
+  button { border:1px solid var(--line); background:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.active { background:#eff8ff; border-color:var(--accent); color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  #canvasWrap { position:relative; }
+  canvas#view { width:100%; height:auto; border:1px solid var(--line); border-radius:6px; cursor:crosshair; background:#222; }
+  table { border-collapse:collapse; width:100%; }
+  td, th { padding:2px 4px; border-bottom:1px solid #eef0f3; text-align:left; }
+  td input[type=number] { width:58px; }
+  .muted { color:var(--muted); }
+  .value { font-size:22px; font-weight:600; }
+  .err { color:var(--err); }
+  .ok { color:var(--ok); }
+  .grid2 { display:grid; grid-template-columns: auto 1fr; gap:4px 8px; align-items:center; }
+  .markers canvas { border:1px solid var(--line); image-rendering:pixelated; max-width:120px; }
+  #msg { min-height:20px; }
+  textarea { width:100%; height:140px; font-family:ui-monospace, monospace; font-size:12px; }
+  details summary { cursor:pointer; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI-on-the-edge (ESPHome)</h1>
+  <span class="st">Status: <b id="status">-</b></span>
+  <span class="st" id="rounds"></span>
+  <button id="btnTake" class="primary">Take picture &amp; read</button>
+  <label style="color:#d0d5dd"><input type="checkbox" id="autoRefresh" checked> auto refresh</label>
+</header>
+<main>
+<section>
+  <div class="card">
+    <div class="row">
+      <b>Draw:</b>
+      <button data-mode="select" class="mode active">Select / move</button>
+      <button data-mode="marker0" class="mode">Marker 1</button>
+      <button data-mode="marker1" class="mode">Marker 2</button>
+      <button data-mode="digit" class="mode">Digit ROI</button>
+      <button data-mode="analog" class="mode">Analog ROI</button>
+      <span class="muted">for meter</span> <select id="meterSel"></select>
+      <label><input type="checkbox" id="showRaw"> show raw camera image</label>
+    </div>
+    <div id="canvasWrap"><canvas id="view" width="640" height="480"></canvas></div>
+    <div class="row muted" id="hint">Drag on the image to draw. Changes of ROIs and settings are applied with "Save configuration".</div>
+  </div>
+  <div class="card">
+    <h2>Regions of interest <span class="muted" id="roiMeter"></span></h2>
+    <table id="roiTable"><thead><tr><th>#</th><th>type</th><th>x</th><th>y</th><th>w</th><th>h</th><th>ccw</th><th>result</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="row"><button id="btnEqualize">Make digit sizes equal to first</button></div>
+  </div>
+</section>
+<aside>
+  <div class="card">
+    <h2>Meters</h2>
+    <div id="meters"></div>
+  </div>
+  <div class="card">
+    <h2>Image &amp; alignment</h2>
+    <div class="grid2">
+      <label>Rotation (°)</label><input type="number" step="0.1" id="rotation">
+      <label>Flip image size (90°)</label><input type="checkbox" id="flip">
+      <label>Antialiasing</label><input type="checkbox" id="antialiasing">
+      <label>Algorithm</label><select id="algo"><option value="default">default</option><option value="high_accuracy">high accuracy</option><option value="fast">fast</option><option value="off">off</option></select>
+      <label>Search field x / y</label><span><input type="number" id="searchX"> <input type="number" id="searchY"></span>
+    </div>
+    <div class="row markers" id="markerView"></div>
+    <div class="muted" id="alignInfo"></div>
+    <details><summary>Upload marker image (e.g. ref0.jpg)</summary>
+      <div class="row">Marker <select id="upIdx"><option value="0">1</option><option value="1">2</option></select>
+        x <input type="number" id="upX" value="0"> y <input type="number" id="upY" value="0"></div>
+      <div class="row"><input type="file" id="upFile" accept="image/*"> <button id="btnUpload">Upload</button></div>
+    </details>
+  </div>
+  <div class="card">
+    <h2>Post-processing <span class="muted" id="ppMeter"></span></h2>
+    <div class="grid2" id="pp"></div>
+    <div class="grid2" style="margin-top:6px">
+      <label>Max age of previous value at startup (min)</label><input type="number" id="maxAge">
+    </div>
+  </div>
+  <div class="card">
+    <div class="row"><button class="primary" id="btnSave">Save configuration</button><button id="btnReload">Discard changes</button></div>
+    <div id="msg"></div>
+    <details><summary>Import config.ini of the original firmware</summary>
+      <p class="muted">Takes rotation, alignment settings, ROIs and post-processing. Upload the marker images (ref0.jpg / ref1.jpg) afterwards, their positions are filled in above.</p>
+      <textarea id="iniText" placeholder="[Alignment]&#10;InitialRotate = 0.0&#10;..."></textarea>
+      <div class="row"><button id="btnImport">Import</button></div>
+    </details>
+    <details><summary>Configuration JSON</summary><textarea id="jsonText"></textarea>
+      <div class="row"><button id="btnJson">Apply JSON</button></div></details>
+  </div>
+</aside>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const PREFIX = location.pathname.replace(/\/+$/, "").replace(/\/index\.html$/, "") || "/aiote";
+let cfg = null;          // configuration being edited
+let status = null;       // last status
+let dirty = false;
+let mode = "select";
+let meterIdx = 0;
+let selected = null;     // {kind: "digits"|"analogs", i}
+let img = new Image();
+let imgLoaded = false;
+let drag = null;
+let lastRounds = -1;
+let markerCache = [null, null];
+let importedRefs = [null, null];  // marker positions from an imported config.ini
+
+const PP_FIELDS = [
+  ["decimal_shift", "Decimal shift", "int", 0],
+  ["analog_to_digit_transition_start", "Analog to digit transition start", "float", 9.2],
+  ["change_rate_threshold", "Change rate threshold", "int", 2],
+  ["use_previous_value", "Use previous value", "bool", true],
+  ["allow_negative_rates", "Allow negative rates", "bool", false],
+  ["use_max_rate", "Check max. rate", "bool", false],
+  ["max_rate", "Max. rate", "float", 0.1],
+  ["max_rate_type", "Max. rate type", ["absolute", "rate"], "absolute"],
+  ["extended_resolution", "Extended resolution", "bool", false],
+  ["ignore_leading_nan", "Ignore leading N", "bool", false],
+  ["check_digit_increase_consistency", "Check digit increase consistency", "bool", false],
+];
+
+function msg(text, ok = true) { const m = $("msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
+function setDirty(d = true) { dirty = d; $("btnSave").textContent = d ? "Save configuration *" : "Save configuration"; }
+function meter() { return cfg.numbers[meterIdx]; }
+
+async function api(path, opts) {
+  const r = await fetch(PREFIX + path, opts);
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  return r;
+}
+
+function normalizeConfig(c, names) {
+  c.rotation = c.rotation || 0;
+  c.alignment = Object.assign({ algorithm: "default", search_x: 20, search_y: 20 }, c.alignment || {});
+  if (c.previous_value_max_age === undefined) c.previous_value_max_age = 720;
+  c.numbers = c.numbers || [];
+  // one entry per meter declared in YAML, in that order
+  c.numbers = names.map((n) => {
+    const e = c.numbers.find((x) => x.name === n) || { name: n };
+    e.digits = e.digits || []; e.analogs = e.analogs || [];
+    for (const [k, , , def] of PP_FIELDS) if (e[k] === undefined) e[k] = def;
+    return e;
+  });
+  return c;
+}
+
+async function loadConfig() {
+  status = await (await api("/status")).json();
+  const names = status.numbers.map((n) => n.name);
+  cfg = normalizeConfig(await (await api("/config")).json(), names);
+  setDirty(false);
+  fillForm();
+  renderStatus();
+}
+
+function fillForm() {
+  const sel = $("meterSel");
+  sel.innerHTML = "";
+  cfg.numbers.forEach((n, i) => { const o = document.createElement("option"); o.value = i; o.textContent = n.name; sel.appendChild(o); });
+  if (meterIdx >= cfg.numbers.length) meterIdx = 0;
+  sel.value = meterIdx;
+  $("rotation").value = cfg.rotation;
+  $("flip").checked = !!cfg.flip;
+  $("antialiasing").checked = !!cfg.antialiasing;
+  $("algo").value = cfg.alignment.algorithm;
+  $("searchX").value = cfg.alignment.search_x;
+  $("searchY").value = cfg.alignment.search_y;
+  $("maxAge").value = cfg.previous_value_max_age;
+  fillPP();
+  renderRois();
+  $("jsonText").value = JSON.stringify(cfg, null, 1);
+}
+
+function fillPP() {
+  const pp = $("pp"), m = meter();
+  $("ppMeter").textContent = m ? "(" + m.name + ")" : "";
+  pp.innerHTML = "";
+  if (!m) return;
+  for (const [k, label, type] of PP_FIELDS) {
+    const l = document.createElement("label"); l.textContent = label; pp.appendChild(l);
+    let inp;
+    if (Array.isArray(type)) {
+      inp = document.createElement("select");
+      type.forEach((t) => { const o = document.createElement("option"); o.value = o.textContent = t; inp.appendChild(o); });
+      inp.value = m[k];
+      inp.onchange = () => { m[k] = inp.value; setDirty(); };
+    } else if (type === "bool") {
+      inp = document.createElement("input"); inp.type = "checkbox"; inp.checked = !!m[k];
+      inp.onchange = () => { m[k] = inp.checked; setDirty(); };
+    } else {
+      inp = document.createElement("input"); inp.type = "number"; inp.step = type === "int" ? "1" : "any"; inp.value = m[k];
+      inp.onchange = () => { m[k] = type === "int" ? parseInt(inp.value) || 0 : parseFloat(inp.value) || 0; setDirty(); };
+    }
+    pp.appendChild(inp);
+  }
+}
+
+function renderStatus() {
+  if (!status) return;
+  $("status").textContent = status.status + (status.error ? " (" + status.error + ")" : "");
+  $("rounds").textContent = "readings: " + status.rounds + (status.duration_ms ? ", last took " + (status.duration_ms / 1000).toFixed(1) + " s" : "");
+  const box = $("meters"); box.innerHTML = "";
+  status.numbers.forEach((n) => {
+    const d = document.createElement("div"); d.className = "card"; d.style.marginBottom = "6px";
+    const errCls = n.error && n.error !== "no error" ? "err" : "ok";
+    d.innerHTML = `<div class="row"><b>${esc(n.name)}</b> <span class="value">${esc(n.value || "–")}</span></div>
+      <div class="muted">raw: ${esc(n.raw || "–")} · previous: ${n.previous_value !== undefined ? n.previous_value : "–"}${n.rate !== undefined ? " · rate: " + n.rate.toFixed(4) + "/min" : ""}</div>
+      <div class="${errCls}">${esc(n.error || "")}</div>
+      <div class="row"><input type="number" step="any" placeholder="previous value"><button>Set previous value</button></div>`;
+    const inp = d.querySelector("input");
+    d.querySelector("button").onclick = async () => {
+      const v = parseFloat(inp.value);
+      if (isNaN(v)) return msg("Enter a number", false);
+      try { await api("/previous_value", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ number: n.name, value: v }) }); msg("Previous value of " + n.name + " set"); }
+      catch (e) { msg(e.message, false); }
+    };
+    box.appendChild(d);
+  });
+  const a = status.alignment;
+  $("alignInfo").textContent = `Last alignment: dx ${a.dx}, dy ${a.dy}, angle ${a.angle.toFixed(2)}° · models: ` +
+    Object.entries(status.models).map(([k, m]) => `${k} ${m.type} ${m.input_width}x${m.input_height}`).join(", ");
+  $("btnTake").disabled = status.busy;
+  renderMarkers();
+  renderRois();
+  draw();
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+async function renderMarkers() {
+  const box = $("markerView"); box.innerHTML = "";
+  for (let i = 0; i < 2; i++) {
+    const m = status.markers[i];
+    const wrap = document.createElement("div");
+    wrap.innerHTML = `<div class="muted">Marker ${i + 1}${m ? ` at ${m.x},${m.y} (${m.w}x${m.h})` : ": not set"}</div>`;
+    if (m) {
+      const key = `${m.x},${m.y},${m.w},${m.h},${status.rounds}`;
+      if (!markerCache[i] || markerCache[i].key !== key) {
+        try {
+          const buf = new Uint8Array(await (await api("/marker" + i)).arrayBuffer());
+          markerCache[i] = { key, canvas: rgbToCanvas(buf.subarray(8), m.w, m.h) };
+        } catch (e) { markerCache[i] = null; }
+      }
+      if (markerCache[i]) wrap.appendChild(markerCache[i].canvas);
+    }
+    box.appendChild(wrap);
+  }
+}
+
+function rgbToCanvas(rgb, w, h) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const ctx = c.getContext("2d"), id = ctx.createImageData(w, h);
+  for (let i = 0, j = 0; i < w * h; i++) { id.data[j++] = rgb[3 * i]; id.data[j++] = rgb[3 * i + 1]; id.data[j++] = rgb[3 * i + 2]; id.data[j++] = 255; }
+  ctx.putImageData(id, 0, 0);
+  return c;
+}
+
+function renderRois() {
+  if (!cfg) return;
+  const m = meter(), tb = $("roiTable").querySelector("tbody");
+  $("roiMeter").textContent = m ? "(" + m.name + ")" : "";
+  tb.innerHTML = "";
+  if (!m) return;
+  const st = status && status.numbers[meterIdx];
+  for (const kind of ["digits", "analogs"]) {
+    m[kind].forEach((r, i) => {
+      const tr = document.createElement("tr");
+      const isSel = selected && selected.kind === kind && selected.i === i;
+      if (isSel) tr.style.background = "#eff8ff";
+      const res = st && st[kind] && st[kind][i] !== undefined ? (st[kind][i] < 0 ? "N" : st[kind][i].toFixed(1)) : "";
+      tr.innerHTML = `<td>${i + 1}</td><td>${kind === "digits" ? "digit" : "analog"}</td>` +
+        ["x", "y", "w", "h"].map((k) => `<td><input type="number" data-k="${k}" value="${r[k]}"></td>`).join("") +
+        `<td>${kind === "analogs" ? `<input type="checkbox" data-k="ccw" ${r.ccw ? "checked" : ""}>` : ""}</td><td>${res}</td>` +
+        `<td><button data-a="up">↑</button><button data-a="del">✕</button></td>`;
+      tr.querySelectorAll("input").forEach((inp) => inp.onchange = () => {
+        const k = inp.dataset.k; r[k] = k === "ccw" ? inp.checked : Math.max(k === "w" || k === "h" ? 1 : 0, parseInt(inp.value) || 0); setDirty(); draw();
+      });
+      tr.onclick = (e) => { if (e.target.tagName !== "INPUT" && e.target.tagName !== "BUTTON") { selected = { kind, i }; renderRois(); draw(); } };
+      tr.querySelector('[data-a="del"]').onclick = () => { m[kind].splice(i, 1); selected = null; setDirty(); renderRois(); draw(); };
+      tr.querySelector('[data-a="up"]').onclick = () => { if (i > 0) { const t = m[kind][i - 1]; m[kind][i - 1] = r; m[kind][i] = t; setDirty(); renderRois(); draw(); } };
+      tb.appendChild(tr);
+    });
+  }
+}
+
+function draw() {
+  const c = $("view"), ctx = c.getContext("2d");
+  if (imgLoaded) {
+    if (c.width !== img.naturalWidth || c.height !== img.naturalHeight) { c.width = img.naturalWidth; c.height = img.naturalHeight; }
+    ctx.drawImage(img, 0, 0);
+  } else { ctx.fillStyle = "#333"; ctx.fillRect(0, 0, c.width, c.height); ctx.fillStyle = "#ccc"; ctx.font = "16px sans-serif"; ctx.fillText("No image yet - take a picture", 20, 30); }
+  if (!cfg || $("showRaw").checked) return;
+  const lw = Math.max(1, Math.round(c.width / 400));
+  ctx.lineWidth = lw; ctx.font = `${10 * lw}px sans-serif`;
+  // markers
+  if (status) status.markers.forEach((mk, i) => {
+    if (!mk) return;
+    ctx.strokeStyle = "#f79009"; ctx.setLineDash([4 * lw, 3 * lw]); ctx.strokeRect(mk.x, mk.y, mk.w, mk.h); ctx.setLineDash([]);
+    ctx.fillStyle = "#f79009"; ctx.fillText("M" + (i + 1), mk.x, mk.y - 3);
+  });
+  // ROIs of all meters (selected meter highlighted)
+  cfg.numbers.forEach((m, mi) => {
+    const alpha = mi === meterIdx ? 1 : 0.35;
+    const st = status && status.numbers[mi];
+    m.digits.forEach((r, i) => {
+      const sel = mi === meterIdx && selected && selected.kind === "digits" && selected.i === i;
+      ctx.strokeStyle = sel ? "#ff00ff" : `rgba(21,112,239,${alpha})`; ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = ctx.strokeStyle;
+      const v = st && st.digits[i] !== undefined ? (st.digits[i] < 0 ? "N" : st.digits[i].toFixed(1)) : "";
+      ctx.fillText(`${i + 1}${v ? ": " + v : ""}`, r.x, r.y - 3);
+    });
+    m.analogs.forEach((r, i) => {
+      const sel = mi === meterIdx && selected && selected.kind === "analogs" && selected.i === i;
+      ctx.strokeStyle = sel ? "#ff00ff" : `rgba(18,183,106,${alpha})`; ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.beginPath(); ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, 2 * Math.PI);
+      ctx.moveTo(r.x + r.w / 2, r.y); ctx.lineTo(r.x + r.w / 2, r.y + r.h); ctx.moveTo(r.x, r.y + r.h / 2); ctx.lineTo(r.x + r.w, r.y + r.h / 2); ctx.stroke();
+      ctx.fillStyle = ctx.strokeStyle;
+      const v = st && st.analogs[i] !== undefined ? st.analogs[i].toFixed(1) : "";
+      ctx.fillText(`${i + 1}${v ? ": " + v : ""}`, r.x, r.y - 3);
+    });
+  });
+  if (drag && drag.rect) {
+    const r = drag.rect; ctx.strokeStyle = "#ff00ff"; ctx.setLineDash([3 * lw, 3 * lw]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+  }
+}
+
+function canvasPos(e) {
+  const c = $("view"), b = c.getBoundingClientRect();
+  return { x: Math.round((e.clientX - b.left) * c.width / b.width), y: Math.round((e.clientY - b.top) * c.height / b.height) };
+}
+
+function hitRoi(p) {
+  const m = meter(); if (!m) return null;
+  for (const kind of ["digits", "analogs"]) for (let i = m[kind].length - 1; i >= 0; i--) {
+    const r = m[kind][i]; if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return { kind, i };
+  }
+  return null;
+}
+
+$("view").addEventListener("pointerdown", (e) => {
+  if (!cfg) return;
+  const p = canvasPos(e);
+  $("view").setPointerCapture(e.pointerId);
+  if (mode === "select") {
+    const h = hitRoi(p); selected = h; renderRois();
+    if (h) { const r = meter()[h.kind][h.i]; drag = { move: true, r, ox: p.x - r.x, oy: p.y - r.y }; }
+    draw();
+  } else {
+    drag = { start: p, rect: { x: p.x, y: p.y, w: 0, h: 0 } };
+  }
+});
+$("view").addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const p = canvasPos(e);
+  if (drag.move) { drag.r.x = Math.max(0, p.x - drag.ox); drag.r.y = Math.max(0, p.y - drag.oy); setDirty(); }
+  else {
+    const s = drag.start;
+    drag.rect = { x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y) };
+    if (mode === "analog" || e.shiftKey) { const d = Math.max(drag.rect.w, drag.rect.h); drag.rect.w = drag.rect.h = d; }
+  }
+  draw();
+});
+$("view").addEventListener("pointerup", async () => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.move) { renderRois(); draw(); return; }
+  const r = d.rect;
+  if (r.w < 4 || r.h < 4) { draw(); return; }
+  if (mode === "digit" || mode === "analog") {
+    const kind = mode === "digit" ? "digits" : "analogs";
+    const roi = { x: r.x, y: r.y, w: r.w, h: r.h }; if (kind === "analogs") roi.ccw = false;
+    meter()[kind].push(roi); selected = { kind, i: meter()[kind].length - 1 }; setDirty(); renderRois();
+  } else if (mode === "marker0" || mode === "marker1") {
+    await uploadMarkerFromImage(mode === "marker0" ? 0 : 1, r);
+  }
+  draw();
+});
+
+async function uploadMarkerFromImage(idx, r) {
+  if (!imgLoaded || $("showRaw").checked) return msg("Markers are cut from the aligned image (disable 'show raw')", false);
+  if (r.w > 128 || r.h > 128) return msg("Markers must be at most 128x128 pixels", false);
+  const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(r.x, r.y, r.w, r.h).data;
+  await sendMarker(idx, r.x, r.y, r.w, r.h, data);
+}
+
+async function sendMarker(idx, x, y, w, h, rgba) {
+  const buf = new Uint8Array(8 + w * h * 3), dv = new DataView(buf.buffer);
+  dv.setUint16(0, x, true); dv.setUint16(2, y, true); dv.setUint16(4, w, true); dv.setUint16(6, h, true);
+  for (let i = 0; i < w * h; i++) { buf[8 + 3 * i] = rgba[4 * i]; buf[9 + 3 * i] = rgba[4 * i + 1]; buf[10 + 3 * i] = rgba[4 * i + 2]; }
+  try {
+    await api("/marker" + idx, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf });
+    msg(`Marker ${idx + 1} stored (${w}x${h} at ${x},${y})`);
+    setTimeout(refreshStatus, 800);
+  } catch (e) { msg(e.message, false); }
+}
+
+$("btnUpload").onclick = () => {
+  const f = $("upFile").files[0]; if (!f) return msg("Choose a file", false);
+  const im = new Image();
+  im.onload = async () => {
+    const w = im.naturalWidth, h = im.naturalHeight;
+    if (w > 128 || h > 128) return msg("Marker image must be at most 128x128 pixels", false);
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const ctx = c.getContext("2d"); ctx.drawImage(im, 0, 0);
+    await sendMarker(parseInt($("upIdx").value), parseInt($("upX").value) || 0, parseInt($("upY").value) || 0, w, h, ctx.getImageData(0, 0, w, h).data);
+    URL.revokeObjectURL(im.src);
+  };
+  im.src = URL.createObjectURL(f);
+};
+
+document.querySelectorAll("button.mode").forEach((b) => b.onclick = () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll("button.mode").forEach((x) => x.classList.toggle("active", x === b));
+  $("hint").textContent = {
+    select: "Click a ROI to select it, drag to move it.",
+    marker0: "Drag a rectangle around a distinctive, high contrast feature (max. 128x128). It is stored immediately.",
+    marker1: "Drag a rectangle around a second feature, far away from the first one. It is stored immediately.",
+    digit: "Drag a rectangle around one digit (from left to right).",
+    analog: "Drag a square around one pointer dial (from the highest to the lowest).",
+  }[mode];
+});
+$("meterSel").onchange = () => { meterIdx = parseInt($("meterSel").value); selected = null; fillPP(); renderRois(); draw(); };
+$("showRaw").onchange = () => loadImage();
+$("rotation").onchange = () => { cfg.rotation = parseFloat($("rotation").value) || 0; setDirty(); };
+$("flip").onchange = () => { cfg.flip = $("flip").checked; setDirty(); };
+$("antialiasing").onchange = () => { cfg.antialiasing = $("antialiasing").checked; setDirty(); };
+$("algo").onchange = () => { cfg.alignment.algorithm = $("algo").value; setDirty(); };
+$("searchX").onchange = () => { cfg.alignment.search_x = parseInt($("searchX").value) || 0; setDirty(); };
+$("searchY").onchange = () => { cfg.alignment.search_y = parseInt($("searchY").value) || 0; setDirty(); };
+$("maxAge").onchange = () => { cfg.previous_value_max_age = parseInt($("maxAge").value) || 0; setDirty(); };
+$("btnEqualize").onclick = () => {
+  const d = meter().digits; if (!d.length) return;
+  d.forEach((r) => { r.w = d[0].w; r.h = d[0].h; }); setDirty(); renderRois(); draw();
+};
+$("btnReload").onclick = () => loadConfig().then(() => msg("Changes discarded"));
+$("btnSave").onclick = async () => {
+  try {
+    await api("/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cfg) });
+    setDirty(false); msg("Configuration saved"); $("jsonText").value = JSON.stringify(cfg, null, 1);
+  } catch (e) { msg("Save failed: " + e.message, false); }
+};
+$("btnJson").onclick = () => {
+  try { cfg = normalizeConfig(JSON.parse($("jsonText").value), cfg.numbers.map((n) => n.name)); setDirty(); fillForm(); draw(); msg("JSON applied - save to store it"); }
+  catch (e) { msg("Invalid JSON: " + e.message, false); }
+};
+$("btnTake").onclick = async () => {
+  try { await api("/trigger", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); msg("Reading started"); setTimeout(refreshStatus, 500); }
+  catch (e) { msg(e.message, false); }
+};
+
+// ---- config.ini import (format of the original firmware) ----
+$("btnImport").onclick = () => {
+  const text = $("iniText").value;
+  let section = "", refIdx = 0;
+  const names = cfg.numbers.map((n) => n.name);
+  const getNum = (name) => {
+    let n = cfg.numbers.find((x) => x.name === name);
+    if (!n) { n = cfg.numbers[0]; msg(`Meter '${name}' is not declared in YAML, using '${n.name}'`, false); }
+    return n;
+  };
+  const touched = new Set();
+  const bool = (v) => /^(true|1|yes)$/i.test(v.trim());
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim();
+    if (!line || line.startsWith(";")) { if (/^;\[/.test(line)) section = "disabled"; continue; }
+    const sec = line.match(/^\[(.+)\]$/); if (sec) { section = sec[1].toLowerCase(); continue; }
+    const kv = line.match(/^([^=]+?)\s*=\s*(.*)$/);
+    if (section === "alignment") {
+      if (kv) {
+        const k = kv[1].toLowerCase(), v = kv[2];
+        if (k === "initialrotate") cfg.rotation = parseFloat(v) || 0;
+        else if (k === "flipimagesize") cfg.flip = bool(v);
+        else if (k === "antialiasing") cfg.antialiasing = bool(v);
+        else if (k === "searchfieldx") cfg.alignment.search_x = parseInt(v);
+        else if (k === "searchfieldy") cfg.alignment.search_y = parseInt(v);
+        else if (k === "alignmentalgo") cfg.alignment.algorithm = { highaccuracy: "high_accuracy", fast: "fast", off: "off" }[v.toLowerCase()] || "default";
+      } else {
+        const p = line.split(/\s+/);
+        if (p.length === 3 && refIdx < 2) {
+          importedRefs[refIdx] = [parseInt(p[1]), parseInt(p[2])];
+          refIdx++;
+        }
+      }
+    } else if (section === "digits" || section === "analog") {
+      const p = line.split(/\s+/);
+      if (!kv && p.length >= 5) {
+        const dot = p[0].indexOf(".");
+        const n = getNum(dot >= 0 ? p[0].substring(0, dot) : names[0]);
+        const kind = section === "digits" ? "digits" : "analogs";
+        if (!touched.has(n.name + kind)) { n[kind] = []; touched.add(n.name + kind); }
+        const roi = { x: +p[1], y: +p[2], w: +p[3], h: +p[4] };
+        if (kind === "analogs") roi.ccw = p.length >= 6 && bool(p[5]);
+        n[kind].push(roi);
+      }
+    } else if (section === "postprocessing" && kv) {
+      const key = kv[1], v = kv[2];
+      const dot = key.indexOf(".");
+      if (dot < 0) {
+        if (/^prevalueagestartup$/i.test(key)) cfg.previous_value_max_age = parseInt(v);
+        if (/^prevalueuse$/i.test(key)) cfg.numbers.forEach((n) => n.use_previous_value = bool(v));
+        continue;
+      }
+      const n = getNum(key.substring(0, dot)), k = key.substring(dot + 1).toLowerCase();
+      const map = {
+        decimalshift: ["decimal_shift", parseInt], analogdigittransitionstart: ["analog_to_digit_transition_start", parseFloat],
+        changeratethreshold: ["change_rate_threshold", parseInt], allownegativerates: ["allow_negative_rates", bool],
+        extendedresolution: ["extended_resolution", bool], ignoreleadingnan: ["ignore_leading_nan", bool],
+        checkdigitincreaseconsistency: ["check_digit_increase_consistency", bool],
+        maxratetype: ["max_rate_type", (x) => /ratechange/i.test(x) ? "rate" : "absolute"],
+      };
+      if (k === "maxratevalue") { n.max_rate = parseFloat(v); n.use_max_rate = true; }
+      else if (map[k]) n[map[k][0]] = map[k][1](v);
+    }
+  }
+  setDirty(); fillForm(); draw();
+  if (importedRefs[0]) {
+    $("upIdx").value = "0"; $("upIdx").onchange();
+    msg("Imported. Save the configuration, then upload the marker images " +
+        importedRefs.map((r, i) => r ? `ref${i}.jpg (at ${r[0]},${r[1]})` : "").filter(Boolean).join(" and "));
+  }
+};
+$("upIdx").onchange = () => {
+  const r = importedRefs[parseInt($("upIdx").value)];
+  if (r) { $("upX").value = r[0]; $("upY").value = r[1]; }
+};
+
+function loadImage() {
+  const url = PREFIX + ($("showRaw").checked ? "/raw.jpg" : "/image.jpg") + "?t=" + Date.now();
+  const im = new Image();
+  im.onload = () => { img = im; imgLoaded = true; draw(); };
+  im.onerror = () => { draw(); };
+  im.src = url;
+}
+
+async function refreshStatus() {
+  try {
+    status = await (await api("/status")).json();
+    if (status.rounds !== lastRounds) { lastRounds = status.rounds; loadImage(); }
+    renderStatus();
+  } catch (e) { $("status").textContent = "offline"; }
+}
+
+setInterval(() => { if ($("autoRefresh").checked) refreshStatus(); }, 2000);
+loadConfig().then(() => { loadImage(); }).catch((e) => msg("Loading failed: " + e.message, false));
+</script>
+</body>
+</html>

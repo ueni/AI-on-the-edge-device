@@ -1,0 +1,33 @@
+{
+  "name": "AI-on-the-edge (ESPHome)",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "args": { "ESPHOME_VERSION": "2026.12.2" }
+  },
+  "remoteUser": "vscode",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "mounts": [
+    // Toolchains and build caches survive container rebuilds
+    "source=aiote-esphome-platformio,target=/home/vscode/.platformio,type=volume",
+    "source=aiote-esphome-data,target=/home/vscode/.esphome-data,type=volume"
+  ],
+  // Uncomment to flash over USB from inside the container (Linux hosts):
+  // "runArgs": ["--device=/dev/ttyUSB0"],
+  "forwardPorts": [6052],
+  "portsAttributes": { "6052": { "label": "ESPHome dashboard", "onAutoForward": "notify" } },
+  "postCreateCommand": "sudo chown -R vscode: /home/vscode/.platformio /home/vscode/.esphome-data && esphome version",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ESPHome.esphome-vscode",
+        "redhat.vscode-yaml",
+        "ms-vscode.cpptools",
+        "ms-python.python"
+      ],
+      "settings": {
+        "yaml.customTags": ["!secret scalar", "!lambda scalar", "!include scalar", "!extend scalar", "!remove scalar"],
+        "files.associations": { "*.yaml": "esphome" }
+      }
+    }
+  }
+}
