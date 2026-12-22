@@ -25,6 +25,7 @@ port; the SD card can only hold uploaded models. ESPHome provides WiFi, OTA, log
 | `docs/images/`, `docs/screenshots.mjs` | Screenshots of the web interface, and the script that takes them in the emulation |
 | `models/` | TFLite models (copies from `sd-card/config`) |
 | `tests/` | Host unit tests (no hardware needed) |
+| `tools/serial-port.sh` | Finds the USB serial port of the board (used by the VS Code tasks) |
 | `../.devcontainer/` | Build environment |
 
 ## Building
@@ -34,9 +35,16 @@ Use the dev container (VS Code: *Reopen in Container*), or install the ESPHome v
 
 ```bash
 cd esphome
-cp secrets.yaml.example secrets.yaml   # WiFi, API key, OTA password
+cp secrets.yaml.example secrets.yaml   # API key, OTA password (WiFi optional)
 esphome run ai-on-the-edge-esp32cam.yaml
 ```
+
+**First setup:** without a WiFi network the device opens the access point
+`esphome-meter-<mac>` (last 6 hex digits of the MAC address, open). Join it with a phone or
+laptop: the setup page opens by itself (otherwise `http://192.168.4.1/aiote`) on *Device › WiFi*.
+Choose the network, enter the password and save; the device restarts and joins it, and is then
+at `http://<name>.local/aiote`. When the network cannot be reached, the access point comes back
+after about a minute.
 
 The models in `digit_model` / `analog_model` are built into the firmware. Other models can be
 uploaded in the web interface (*Device*) without building the firmware again; they replace the
@@ -45,7 +53,7 @@ built-in ones until they are removed there.
 **First flash, and after updating from a version without model upload:** the example uses
 `partitions-4mb-models.csv` (two OTA slots of 1.625 MB, NVS, and a 512 kB `models`
 partition). OTA cannot change a partition table, so flash once over USB (e.g. the VS Code task
-*ESP32-CAM-MB: flash factory image*). The settings in NVS are lost with the new table: download
+*USB: flash factory image*). The settings in NVS are lost with the new table: download
 a backup in *Setup › Backup* first and restore it afterwards. Later updates work over the air.
 
 ## YAML configuration
@@ -65,6 +73,9 @@ ai_on_the_edge:
   # Models uploaded in the web interface: flash ("models" partition, needs the partition table
   # above), sd_card (SD card slot, 1-bit mode) or none. Built-in models are optional with storage.
   model_storage: flash
+  # Access point for the first WiFi setup ({mac}: last 3 bytes of the MAC address, max. 32 chars);
+  # needs wifi: ap: (password optional) and captive_portal: for the network scan and DNS
+  ap_ssid: "esphome-meter-{mac}"
   # Defaults of the network settings in the web interface (Device), used until changed there
   network:
     mode: dhcp               # or static
@@ -185,6 +196,13 @@ placed in the frame the firmware uses.
 
 **Device**:
 
+* **WiFi**: connection state and signal, the networks nearby (from the last scan; a click takes
+  the name), network name, password (never sent back to the browser; empty keeps the stored one
+  for the same network), hidden network and the weakest accepted encryption (WPA2/WPA3
+  recommended, WPA for old routers, WPA3 only). *Save & connect* stores the network where
+  ESPHome's captive portal stores it and restarts the device. On the access point every page leads
+  to this setup, also the captive portal check of phones. A network in the YAML (`wifi: ssid:`)
+  is used only while none is set here.
 * **Models**: choose a digit or dial model from the list of models of this project (downloaded
   by the browser from GitHub) or a `.tflite` file on the computer. The browser checks it before
   anything is sent: TFLite schema, RGB input, number of outputs (→ model type, e.g.
@@ -245,7 +263,8 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 |---|---|---|
 | GET | `/aiote` | Web interface |
 | GET | `/aiote/status` | Status, last results, alignment, models, stage times, memory, camera, address (JSON) |
-| GET | `/aiote/device` | Model storage and slots, network settings and current address, time (JSON) |
+| GET | `/aiote/device` | Model storage and slots, WiFi state and networks nearby, network settings and current address, time (JSON) |
+| POST | `/aiote/wifi` | `{"ssid", "password", "hidden", "min_auth": "wpa"/"wpa2"/"wpa3"}`; without `password` the stored one is kept (same network). Restarts the device |
 | POST | `/aiote/model/digit`, `/aiote/model/analog` | Upload a model: 64 byte header (`ModelHeader` in `model_store.h`) + `.tflite` |
 | POST | `/aiote/model/digit/delete`, `/aiote/model/analog/delete` | Remove the uploaded model |
 | POST | `/aiote/network` | Network and NTP settings (JSON, keys as in `/aiote/device` → `network.settings`) |
@@ -322,20 +341,22 @@ in the dev container:
 | Task / launch configuration | |
 |---|---|
 | ESPHome: validate config / build firmware | `ai-on-the-edge-esp32cam.yaml` |
-| ESPHome: flash via USB (serial) / over the air (OTA) | asks for the port or host |
-| ESP32-CAM-MB: build, flash and show logs / flash last build | USB board (CH340, `/dev/ttyUSB0`) |
-| ESP32-CAM-MB: flash factory image (safe speed) / erase flash | esptool at 115200 baud |
-| ESPHome: logs (serial / network), dashboard | |
+| USB: build, flash and show logs / flash last build / show logs | port detected automatically |
+| USB: flash factory image (safe speed) / erase flash | esptool at 115200 baud |
+| USB: list serial ports | what the detection sees |
+| ESPHome: flash over the air (OTA) / logs (network) | asks for the host |
+| ESPHome: dashboard | |
 | Emulation: run / run with erased flash / stop / open web interface | QEMU |
 | JTAG: start OpenOCD / flash firmware / stop OpenOCD | ESP-Prog or ESP USB Bridge |
 | Tests: readout / image processing | host unit tests |
 | **Emulation: debug firmware (QEMU)** | builds, starts QEMU halted, attaches GDB |
 | **Hardware: debug via JTAG (reset / no reset)** | starts OpenOCD, attaches GDB to the last build |
 
+USB: the tasks find the port with `tools/serial-port.sh` (CH340 of the ESP32-CAM-MB, CH9102,
+CP210x, FTDI, Espressif USB; `ESP_PORT=/dev/ttyUSB1` selects another). The dev container passes USB
+devices through on Linux hosts, also ones plugged in later (see `.devcontainer/README.md`).
 ESP32-CAM-MB: the board resets the module into the bootloader by itself. If esptool cannot connect,
-hold IO0 on the MB, press RST, release IO0 and run the task again. In the dev container the port has to
-be passed in: `"runArgs": ["--device=/dev/ttyUSB0"]` in `.devcontainer/devcontainer.json` (Linux host,
-board plugged in before the container starts), then *Rebuild Container*.
+hold IO0 on the MB, press RST, release IO0 and run the task again.
 
 JTAG on the ESP32-CAM: GPIO12 (TDI), GPIO13 (TCK), GPIO14 (TMS), GPIO15 (TDO), plus GND and
 3.3 V reference; these are SD card pins (JTAG and `model_storage: sd_card` exclude each other). GPIO12 is a strapping pin
@@ -349,6 +370,8 @@ flash that build before debugging. USB devices must be passed into the container
 
 * The settings come from the web interface (NVS) instead of `config.ini`; the models are built
   into the firmware or uploaded in the web interface (flash partition or SD card).
+* WiFi is set up in the web interface over the access point `esphome-meter-<mac>` instead of
+  `wlan.ini` on the SD card.
 * Uncovered image areas after rotation are black (as in upstream fix #4169).
 * `CheckDigitIncreaseConsistency` is only applied with a valid previous value. The original
   compared against 0 otherwise.

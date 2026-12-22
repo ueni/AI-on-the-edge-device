@@ -44,6 +44,8 @@ CONF_FLASH_LIGHT = "flash_light"
 CONF_FLASH_BRIGHTNESS = "flash_brightness"
 CONF_MODEL_STORAGE = "model_storage"
 CONF_NETWORK = "network"
+CONF_AP_SSID = "ap_ssid"
+CONF_WIFI_SETUP_ID = "wifi_setup_id"
 CONF_MODE = "mode"
 CONF_STATIC_IP = "static_ip"
 CONF_SUBNET = "subnet"
@@ -58,6 +60,7 @@ CONF_Y = "y"
 
 ai_on_the_edge_ns = cg.esphome_ns.namespace("ai_on_the_edge")
 AiOnTheEdge = ai_on_the_edge_ns.class_("AiOnTheEdge", cg.PollingComponent)
+WifiSetup = ai_on_the_edge_ns.class_("WifiSetup", cg.Component)
 MeterNumber = ai_on_the_edge_ns.class_("MeterNumber")
 ModelType = ai_on_the_edge_ns.enum("ModelType", is_class=True)
 TriggerAction = ai_on_the_edge_ns.class_("TriggerAction", automation.Action)
@@ -217,6 +220,14 @@ def _marker_blob(config):
         return header + rgb.tobytes()
 
 
+def _ap_ssid(value):
+    value = cv.string_strict(value)
+    length = len(value.encode()) + (6 - 5 if "{mac}" in value else 0)
+    if not 0 < length <= 32:
+        raise cv.Invalid("The access point name needs 1 to 32 characters ({mac} counts 6)")
+    return value
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -238,6 +249,10 @@ CONFIG_SCHEMA = cv.All(
                 *MODEL_STORAGES, lower=True
             ),
             cv.Optional(CONF_NETWORK, default={}): NETWORK_SCHEMA,
+            # Access point for the first setup (WiFi in the web interface); {mac} = last 3 bytes
+            # of the MAC address
+            cv.GenerateID(CONF_WIFI_SETUP_ID): cv.declare_id(WifiSetup),
+            cv.Optional(CONF_AP_SSID, default="esphome-meter-{mac}"): _ap_ssid,
             cv.Optional(CONF_TENSOR_ARENA_SIZE, default="800kB"): _byte_size,
             cv.Optional(CONF_IMAGE_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_JPEG_QUALITY, default=85): cv.int_range(min=10, max=100),
@@ -292,6 +307,12 @@ def _validate_flash(config):
     full = fv.full_config.get()
     if CONF_FLASH_LIGHT in config and not _is_esp32_camera(config[CONF_CAMERA_ID], full):
         raise cv.Invalid("flash_light needs an esp32_camera as camera_id")
+    wifi_conf = full.get("wifi")
+    if wifi_conf is not None and "ap" not in wifi_conf:
+        raise cv.Invalid(
+            "The WiFi setup in the web interface needs an access point: add 'ap:' to 'wifi:' "
+            "(and 'captive_portal:', so that phones open the setup by themselves)"
+        )
     return config
 
 
@@ -339,6 +360,19 @@ async def to_code(config):
         # mkdir/rename/unlink on the card (ESPHome builds without them); file names stay 8.3
         esp32.add_idf_sdkconfig_option("CONFIG_VFS_SUPPORT_DIR", True)
     cg.add(var.set_network_defaults(_network_json(config[CONF_NETWORK])))
+    if "wifi" in CORE.config:
+        from esphome.components import wifi
+
+        # WiFi network and access point in the web interface; runs before the WiFi component
+        setup = cg.new_Pvariable(config[CONF_WIFI_SETUP_ID])
+        await cg.register_component(setup, {})
+        cg.add(setup.set_parent(var))
+        cg.add(setup.set_web_base(base))
+        cg.add(setup.set_ap_ssid(config[CONF_AP_SSID]))
+        cg.add(var.set_wifi_setup(setup))
+        # the network list stays available after connecting
+        wifi.request_wifi_scan_results()
+        wifi.request_wifi_scan_results_lock()
     # lwIP keeps only 1 NTP server by default (the further servers of sntp were dropped)
     esp32.add_idf_sdkconfig_option("CONFIG_LWIP_SNTP_MAX_SERVERS", 3)
 

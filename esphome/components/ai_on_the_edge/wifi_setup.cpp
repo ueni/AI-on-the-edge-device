@@ -1,0 +1,312 @@
+#include "wifi_setup.h"
+
+#if defined(USE_ESP32) && defined(USE_WIFI)
+
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+#include <nvs.h>
+
+#include "ai_on_the_edge.h"
+#include "esphome/components/network/ip_address.h"
+#include "esphome/components/wifi/scan_list.h"
+#include "esphome/components/wifi/wifi_component.h"
+#include "esphome/core/application.h"
+#include "esphome/core/log.h"
+
+namespace esphome::ai_on_the_edge {
+
+static const char *const TAG = "ai_on_the_edge.wifi";
+static const char *const NVS_NAMESPACE = "ai_on_the_edge";
+static const char *const NVS_KEY = "wifi";
+static constexpr uint32_t JSON_INTERVAL_MS = 2000;
+static constexpr uint32_t RESTART_DELAY_MS = 1500;
+static constexpr size_t MAX_NETWORKS = 20;
+
+struct WifiOptions {
+  uint8_t version;
+  uint8_t hidden;
+  uint8_t min_auth;
+  uint8_t reserved;
+};
+
+static const char *min_auth_name(uint8_t m) { return m == 0 ? "wpa" : m == 2 ? "wpa3" : "wpa2"; }
+
+static bool valid_password(const std::string &pw) {
+  if (pw.empty())
+    return true;  // open network
+  if (pw.size() == 64)
+    return std::all_of(pw.begin(), pw.end(), [](char c) { return isxdigit((unsigned char) c); });
+  return pw.size() >= 8 && pw.size() <= 63 &&
+         std::all_of(pw.begin(), pw.end(), [](char c) { return c >= 0x20 && c < 0x7f; });
+}
+
+void WifiSetup::setup() {
+  auto *wifi = wifi::global_wifi_component;
+
+  // Options stored from the web interface
+  nvs_handle_t handle;
+  if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+    WifiOptions opt{};
+    size_t len = sizeof(opt);
+    if (nvs_get_blob(handle, NVS_KEY, &opt, &len) == ESP_OK && len == sizeof(opt) && opt.version == 1) {
+      this->has_options_ = true;
+      this->hidden_ = opt.hidden != 0;
+      this->min_auth_ = std::min<uint8_t>(opt.min_auth, 2);
+    }
+    nvs_close(handle);
+  }
+  if (this->has_options_)
+    wifi->set_min_auth_mode(static_cast<wifi::WifiMinAuthMode>(this->min_auth_));
+
+  // Name of the access point: "{mac}" becomes the last 3 bytes of the MAC address
+  uint8_t mac[6];
+  get_mac_address_raw(mac);
+  char suffix[7];
+  snprintf(suffix, sizeof(suffix), "%02x%02x%02x", mac[3], mac[4], mac[5]);
+  this->ap_ssid_ = this->ap_ssid_template_;
+  const size_t pos = this->ap_ssid_.find("{mac}");
+  if (pos != std::string::npos)
+    this->ap_ssid_.replace(pos, 5, suffix);
+  if (this->ap_ssid_.size() > 32)
+    this->ap_ssid_.resize(32);
+  if (wifi->has_ap()) {
+    wifi::WiFiAP ap = wifi->get_ap();
+    ap.set_ssid(this->ap_ssid_);
+    wifi->set_ap(ap);
+  }
+
+  // Before the captive portal adds its handler (it answers every GET while the access point runs)
+  this->web_base_->init();
+  this->web_base_->add_handler(this);
+}
+
+void WifiSetup::dump_config() {
+  ESP_LOGCONFIG(TAG,
+                "WiFi setup:\n"
+                "  Access point: %s\n"
+                "  Stored options: %s (hidden %s, minimum %s)",
+                this->ap_ssid_.c_str(), YESNO(this->has_options_), YESNO(this->hidden_),
+                min_auth_name(this->min_auth_));
+}
+
+void WifiSetup::loop() {
+  auto *wifi = wifi::global_wifi_component;
+
+  // The WiFi component has loaded the stored network by now (its setup ran after ours)
+  if (!this->hidden_applied_) {
+    this->hidden_applied_ = true;
+    if (this->hidden_ && wifi->has_sta()) {
+      wifi::WiFiAP sta = wifi->get_sta();
+      if (!sta.get_hidden()) {
+        sta.set_hidden(true);
+        wifi->set_sta(sta);
+      }
+    }
+  }
+
+  bool apply = false;
+  WifiRequest req;
+  {
+    LockGuard lock(this->mutex_);
+    if (this->has_pending_) {
+      this->has_pending_ = false;
+      req = std::move(this->pending_);
+      apply = true;
+    }
+  }
+  if (apply)
+    this->apply_(req);
+
+  const uint32_t now = millis();
+  if (apply || this->last_json_ == 0 || now - this->last_json_ >= JSON_INTERVAL_MS) {
+    this->last_json_ = now == 0 ? 1 : now;
+    this->update_json_();
+  }
+}
+
+void WifiSetup::apply_(const WifiRequest &req) {
+  auto *wifi = wifi::global_wifi_component;
+  std::string password = req.password;
+  if (req.keep_password && wifi->has_sta()) {
+    StringRef pw = wifi->get_sta().get_password();
+    password.assign(pw.c_str(), pw.size());
+  }
+  ESP_LOGI(TAG, "New network " LOG_SECRET("'%s'") " (hidden %s, minimum %s), restarting", req.ssid.c_str(),
+           YESNO(req.hidden), min_auth_name(req.min_auth));
+  // Stored like the captive portal does it, so both ways of setting up agree
+  wifi->save_wifi_sta(req.ssid, password);
+
+  WifiOptions opt{1, (uint8_t) req.hidden, req.min_auth, 0};
+  nvs_handle_t handle;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+  if (err == ESP_OK) {
+    err = nvs_set_blob(handle, NVS_KEY, &opt, sizeof(opt));
+    if (err == ESP_OK)
+      err = nvs_commit(handle);
+    nvs_close(handle);
+  }
+  if (err != ESP_OK)
+    ESP_LOGE(TAG, "Could not store the WiFi options: %s", esp_err_to_name(err));
+
+  // A restart starts cleanly with the new network (and the access point again if it fails)
+  this->restarting_ = true;
+  this->set_timeout("restart", RESTART_DELAY_MS, []() { App.safe_reboot(); });
+}
+
+void WifiSetup::update_json_() {
+  auto *wifi = wifi::global_wifi_component;
+  JsonDocument doc;
+  char buf[network::IP_ADDRESS_BUFFER_SIZE > 33 ? network::IP_ADDRESS_BUFFER_SIZE : 33];
+
+  const bool connected = wifi->is_connected();
+  doc["connected"] = connected;
+  doc["mode"] = connected ? "station" : wifi->is_ap_active() ? "access_point" : "connecting";
+  if (connected) {
+    doc["ssid"] = wifi->wifi_ssid_to(std::span<char, wifi::SSID_BUFFER_SIZE>(buf, wifi::SSID_BUFFER_SIZE));
+    doc["rssi"] = wifi->wifi_rssi();
+    doc["channel"] = wifi->get_wifi_channel();
+  }
+  doc["hostname"] = App.get_name();
+  doc["ap_ssid"] = this->ap_ssid_;
+  doc["ap_active"] = wifi->is_ap_active();
+  if (wifi->is_ap_active())
+    doc["ap_ip"] = wifi->wifi_soft_ap_ip().str_to(buf);
+
+  JsonObject cfg = doc["configured"].to<JsonObject>();
+  if (wifi->has_sta()) {
+    wifi::WiFiAP sta = wifi->get_sta();
+    cfg["ssid"] = std::string(sta.get_ssid().c_str(), sta.get_ssid().size());
+    cfg["has_password"] = !sta.get_password().empty();
+  } else {
+    cfg["ssid"] = "";
+    cfg["has_password"] = false;
+  }
+  cfg["hidden"] = this->hidden_;
+  cfg["min_auth"] = min_auth_name(this->min_auth_);
+  doc["restarting"] = this->restarting_;
+
+  // Networks of the last scan: each SSID once, strongest first
+  struct Net {
+    std::string ssid;
+    int8_t rssi;
+    bool lock;
+  };
+  std::vector<Net> nets;
+  {
+    wifi::ScanResultsLock lock(wifi);
+    const auto &results = wifi->get_scan_result();
+    for (const auto &scan : results) {
+      bool with_auth;
+      if (!wifi::should_show_scan_entry(results, scan, with_auth))
+        continue;
+      StringRef s = scan.get_ssid();
+      nets.push_back({std::string(s.c_str(), s.size()), scan.get_rssi(), with_auth});
+    }
+  }
+  std::sort(nets.begin(), nets.end(), [](const Net &a, const Net &b) { return a.rssi > b.rssi; });
+  if (nets.size() > MAX_NETWORKS)
+    nets.resize(MAX_NETWORKS);
+  JsonArray arr = doc["networks"].to<JsonArray>();
+  for (const auto &n : nets) {
+    JsonObject o = arr.add<JsonObject>();
+    o["ssid"] = n.ssid;
+    o["rssi"] = n.rssi;
+    o["lock"] = n.lock;
+  }
+
+  std::string json;
+  serializeJson(doc, json);
+  LockGuard lock(this->mutex_);
+  this->json_ = std::move(json);
+  this->configured_ssid_ = cfg["ssid"].as<std::string>();
+}
+
+std::string WifiSetup::json() const {
+  LockGuard lock(this->mutex_);
+  return this->json_;
+}
+
+bool WifiSetup::parse_(const uint8_t *data, size_t len, WifiRequest &out, std::string *error) {
+  JsonDocument doc = json::parse_json(data, len);
+  if (doc.isNull() || !doc["ssid"].is<const char *>()) {
+    *error = "Expected {\"ssid\": ..., \"password\": ..., \"hidden\": ..., \"min_auth\": ...}";
+    return false;
+  }
+  out.ssid = doc["ssid"].as<std::string>();
+  if (out.ssid.empty() || out.ssid.size() > 32) {
+    *error = "The network name (SSID) needs 1 to 32 characters";
+    return false;
+  }
+  out.keep_password = !doc["password"].is<const char *>();
+  if (!out.keep_password) {
+    out.password = doc["password"].as<std::string>();
+    if (!valid_password(out.password)) {
+      *error = "The password needs 8 to 63 characters (or 64 hex digits; empty for an open network)";
+      return false;
+    }
+  }
+  out.hidden = doc["hidden"] | false;
+  const std::string auth = doc["min_auth"] | "wpa2";
+  if (auth == "wpa") {
+    out.min_auth = 0;
+  } else if (auth == "wpa2") {
+    out.min_auth = 1;
+  } else if (auth == "wpa3") {
+    out.min_auth = 2;
+  } else {
+    *error = "min_auth: wpa, wpa2 or wpa3";
+    return false;
+  }
+  return true;
+}
+
+bool WifiSetup::request(const uint8_t *data, size_t len, std::string *error) {
+  WifiRequest req;
+  if (!parse_(data, len, req, error))
+    return false;
+  LockGuard lock(this->mutex_);
+  if (req.keep_password && req.ssid != this->configured_ssid_) {
+    *error = "Enter the password of the new network";
+    return false;
+  }
+  this->pending_ = std::move(req);
+  this->has_pending_ = true;
+  return true;
+}
+
+bool WifiSetup::captive_(AsyncWebServerRequest *request) const {
+  // Only while the access point is up for the setup: phones then open the web interface by themselves
+  auto *wifi = wifi::global_wifi_component;
+  return request->method() == HTTP_GET && wifi->is_ap_active() && !wifi->is_connected();
+}
+
+bool WifiSetup::canHandle(AsyncWebServerRequest *request) const {
+  return this->parent_->canHandle(request) || this->captive_(request);
+}
+
+void WifiSetup::handleRequest(AsyncWebServerRequest *request) {
+  if (this->parent_->canHandle(request)) {
+    if (!this->parent_->web_ready()) {
+      request->send(503, "text/plain", "Starting, try again in a moment");
+      return;
+    }
+    this->parent_->handleRequest(request);
+    return;
+  }
+  char ip[network::IP_ADDRESS_BUFFER_SIZE];
+  std::string url = "http://";
+  url += wifi::global_wifi_component->wifi_soft_ap_ip().str_to(ip);
+  url += "/aiote/";
+  request->redirect(url);
+}
+
+void WifiSetup::handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+  if (this->parent_->canHandle(request) && this->parent_->web_ready())
+    this->parent_->handleBody(request, data, len, index, total);
+}
+
+}  // namespace esphome::ai_on_the_edge
+
+#endif

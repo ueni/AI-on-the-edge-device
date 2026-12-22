@@ -21,10 +21,19 @@ esphome dashboard .                       # dashboard on port 6052
 
 ## USB devices (flashing, logs, JTAG)
 
-Docker only passes USB devices into the container on Linux hosts. Uncomment `runArgs` in
-`devcontainer.json` and rebuild the container. The rules there admit USB serial adapters and raw
-USB devices (ESP-Prog); the user in the container is in the `dialout` and `plugdev` groups.
-Devices plugged in later are visible without a rebuild.
+On Linux hosts the container gets the USB devices by default (`runArgs` in `devcontainer.json`):
+cgroup rules admit USB serial adapters (`ttyUSB`, `ttyACM`) and raw USB devices (ESP-Prog), and
+`/dev/bus/usb` is mounted. The user in the container is in the `dialout` and `plugdev` groups.
+After changing `runArgs`: *Rebuild Container*.
+
+The USB tasks find the board by themselves (`esphome/tools/serial-port.sh`): it looks in `/sys`
+for USB serial adapters, prefers known ESP32 adapters (CH340 of the ESP32-CAM-MB, CH9102, CP210x,
+FTDI, Espressif USB) and creates the `/dev` node of a board that was plugged in after the container
+started. With several adapters it takes the first and lists the others; `ESP_PORT=/dev/ttyUSB1`
+selects one. *USB: list serial ports* shows what it sees.
+
+Docker Desktop (Windows, macOS) cannot pass USB devices through; remove the `-v /dev/bus/usb…` line
+of `runArgs` there, otherwise the container may not start.
 
 On Windows and macOS: do the first flash from the host (ESPHome web flasher, or `esphome run`
 installed there), then update over the air (task *ESPHome: flash over the air*). On Windows,

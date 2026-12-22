@@ -623,9 +623,17 @@ void AiOnTheEdge::setup() {
     return;
   }
 
-  this->web_base_->init();
-  this->web_base_->add_handler(this);
   this->update_status_json_();
+#ifdef USE_WIFI
+  const bool own_handler = this->wifi_setup_ == nullptr;
+#else
+  const bool own_handler = true;
+#endif
+  if (own_handler) {
+    this->web_base_->init();
+    this->web_base_->add_handler(this);
+  }
+  this->web_ready_ = true;
 }
 
 void AiOnTheEdge::dump_config() {
@@ -1331,6 +1339,10 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
     }
     this->network_.to_json(doc["network"].to<JsonObject>());
   }
+#ifdef USE_WIFI
+  if (this->wifi_setup_ != nullptr)
+    doc["wifi"] = serialized(this->wifi_setup_->json());
+#endif
   std::string json;
   serializeJson(doc, json);
   auto *response = request->beginResponse(200, "application/json", (const uint8_t *) json.data(), json.size());
@@ -1535,6 +1547,15 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
     this->pending_network_ = std::move(json);
     this->has_pending_network_ = true;
     request->send(200, "application/json", "{\"ok\":true}");
+#ifdef USE_WIFI
+  } else if (strcmp(route, "/wifi") == 0 && this->wifi_setup_ != nullptr) {
+    std::string error;
+    if (!this->wifi_setup_->request(body.data(), body.size(), &error)) {
+      request->send(400, "text/plain", error.c_str());
+      return;
+    }
+    request->send(200, "application/json", "{\"ok\":true,\"restart\":true}");
+#endif
   } else if (strcmp(route, "/trigger") == 0) {
     Lock lock(this->data_mutex_);
     this->pending_trigger_ = true;

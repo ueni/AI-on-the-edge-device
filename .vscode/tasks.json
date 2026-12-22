@@ -25,55 +25,54 @@
         }
       }
     },
+    // USB: the port is found by tools/serial-port.sh (CH340 of the ESP32-CAM-MB, CP210x, FTDI,
+    // Espressif USB; ESP_PORT=/dev/ttyUSB1 to choose). ESP32-CAM-MB: if connecting fails, hold IO0,
+    // press RST, release IO0 and run the task again.
     {
-      "label": "ESPHome: flash via USB (serial)",
-      "detail": "First flash, or recovery. Needs the serial adapter passed into the container (see .devcontainer/README.md)",
+      "label": "USB: build, flash and show logs",
+      "detail": "esphome run on the detected USB port (first flash, updates, recovery)",
       "type": "shell",
-      "command": "esphome run ai-on-the-edge-esp32cam.yaml --device ${input:serialPort}",
-      "problemMatcher": []
-    },
-    // ESP32-CAM-MB (USB board with CH340, auto reset). If connecting fails: hold IO0 on the MB,
-    // press RST, release IO0, run the task again. The port must be passed into the container
-    // (runArgs in .devcontainer/devcontainer.json).
-    {
-      "label": "ESP32-CAM-MB: build, flash and show logs",
-      "detail": "esphome run over USB (CH340, usually /dev/ttyUSB0)",
-      "type": "shell",
-      "command": "test -e ${input:mbPort} || { echo 'Port ${input:mbPort} not found: plug in the ESP32-CAM-MB and pass it into the container (.devcontainer/README.md)'; exit 1; } && esphome run ai-on-the-edge-esp32cam.yaml --device ${input:mbPort}",
+      "command": "PORT=$(tools/serial-port.sh) && esphome run ai-on-the-edge-esp32cam.yaml --device \"$PORT\"",
       "problemMatcher": []
     },
     {
-      "label": "ESP32-CAM-MB: flash last build",
+      "label": "USB: flash last build",
       "detail": "Writes the last build without compiling (esphome upload)",
       "type": "shell",
-      "command": "test -e ${input:mbPort} || { echo 'Port ${input:mbPort} not found'; exit 1; } && esphome upload ai-on-the-edge-esp32cam.yaml --device ${input:mbPort}",
+      "command": "PORT=$(tools/serial-port.sh) && esphome upload ai-on-the-edge-esp32cam.yaml --device \"$PORT\"",
       "problemMatcher": []
     },
     {
-      "label": "ESP32-CAM-MB: flash factory image (safe speed)",
-      "detail": "esptool at 115200 baud: bootloader, partitions and app; for boards that fail at high speed",
+      "label": "USB: flash factory image (safe speed)",
+      "detail": "esptool at 115200 baud: bootloader, partition table and app; needed once for the new partition table",
       "type": "shell",
-      "command": "test -e ${input:mbPort} || { echo 'Port ${input:mbPort} not found'; exit 1; } && python3 -m esptool --chip esp32 --port ${input:mbPort} --baud 115200 write-flash 0x0 \"$ESPHOME_DATA_DIR/build/watermeter/build/firmware.factory.bin\"",
+      "command": "PORT=$(tools/serial-port.sh) && python3 -m esptool --chip esp32 --port \"$PORT\" --baud 115200 write-flash 0x0 \"$ESPHOME_DATA_DIR/build/watermeter/build/firmware.factory.bin\"",
       "problemMatcher": []
     },
     {
-      "label": "ESP32-CAM-MB: erase flash",
+      "label": "USB: erase flash",
       "detail": "Erases everything, including WiFi and the settings of the web interface",
       "type": "shell",
-      "command": "test -e ${input:mbPort} || { echo 'Port ${input:mbPort} not found'; exit 1; } && python3 -m esptool --chip esp32 --port ${input:mbPort} erase-flash",
+      "command": "PORT=$(tools/serial-port.sh) && python3 -m esptool --chip esp32 --port \"$PORT\" erase-flash",
+      "problemMatcher": []
+    },
+    {
+      "label": "USB: show logs",
+      "type": "shell",
+      "command": "PORT=$(tools/serial-port.sh) && esphome logs ai-on-the-edge-esp32cam.yaml --device \"$PORT\"",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "USB: list serial ports",
+      "type": "shell",
+      "command": "tools/serial-port.sh --list",
       "problemMatcher": []
     },
     {
       "label": "ESPHome: flash over the air (OTA)",
       "type": "shell",
       "command": "esphome run ai-on-the-edge-esp32cam.yaml --device ${input:otaHost}",
-      "problemMatcher": []
-    },
-    {
-      "label": "ESPHome: logs (serial)",
-      "type": "shell",
-      "command": "esphome logs ai-on-the-edge-esp32cam.yaml --device ${input:serialPort}",
-      "isBackground": true,
       "problemMatcher": []
     },
     {
@@ -193,19 +192,6 @@
     }
   ],
   "inputs": [
-    {
-      "id": "serialPort",
-      "type": "promptString",
-      "description": "Serial port of the ESP32-CAM",
-      "default": "/dev/ttyUSB0"
-    },
-    {
-      "id": "mbPort",
-      "type": "pickString",
-      "description": "Serial port of the ESP32-CAM-MB (CH340)",
-      "options": ["/dev/ttyUSB0", "/dev/ttyUSB1", "/dev/ttyACM0"],
-      "default": "/dev/ttyUSB0"
-    },
     {
       "id": "otaHost",
       "type": "promptString",

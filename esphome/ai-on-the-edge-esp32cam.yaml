@@ -51,13 +51,18 @@ ota:
   - platform: esphome
     password: !secret ota_password
 
+# WiFi is set up in the web interface: without a network the device opens the access point
+# "esphome-meter-<mac>" (ap_ssid below); connect to it and the setup page opens (otherwise
+# http://192.168.4.1/aiote). The access point also comes back when the network is not reachable.
 wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
-  ap:
-    ssid: "${name} fallback"
-    password: !secret fallback_password
+  # Optional: a network built into the firmware (the one set in the web interface takes precedence)
+  # ssid: !secret wifi_ssid
+  # password: !secret wifi_password
+  ap: {}
+    # Optional password of the access point (8+ characters); without it the access point is open
+    # password: !secret fallback_password
 
+# DNS answers and the network scan while the access point runs
 captive_portal:
 
 # Optional: the regular ESPHome web interface on the same port as /aiote
@@ -122,6 +127,8 @@ ai_on_the_edge:
   # Models uploaded in the web interface (Device) replace the built-in ones below.
   # flash: "models" partition (see esp32: partitions), or sd_card: SD card slot (1-bit mode)
   model_storage: flash
+  # Access point for the first WiFi setup ({mac}: last 3 bytes of the MAC address)
+  ap_ssid: "esphome-meter-{mac}"
   # Defaults of the network settings in the web interface: DHCP, and this address
   # when no DHCP server answers within 20 s
   network:

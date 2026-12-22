@@ -1,0 +1,82 @@
+#pragma once
+
+// WiFi setup from the web interface: network (SSID, password, hidden, minimum encryption) and the
+// access point for the first setup.
+//
+// Without a stored network ESPHome starts the access point "esphome-meter-<mac>". This component
+// runs before the WiFi component: it names the access point, applies the stored options and puts
+// the web interface in front of the captive portal, so that every page a phone opens on the access
+// point leads to /aiote. The network itself is stored where the captive portal stores it
+// (wifi::save_wifi_sta), the options in the NVS of this component.
+
+#include "esphome/core/defines.h"
+
+#if defined(USE_ESP32) && defined(USE_WIFI)
+
+#include <string>
+
+#include "esphome/components/json/json_util.h"
+#include "esphome/components/web_server_base/web_server_base.h"
+#include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
+
+namespace esphome::ai_on_the_edge {
+
+class AiOnTheEdge;
+
+struct WifiRequest {
+  std::string ssid;
+  std::string password;
+  bool keep_password{false};  // no password given: keep the stored one (same network)
+  bool hidden{false};
+  uint8_t min_auth{1};  // wifi::WifiMinAuthMode: 0 WPA, 1 WPA2, 2 WPA3
+};
+
+class WifiSetup : public Component, public AsyncWebHandler {
+ public:
+  float get_setup_priority() const override { return setup_priority::WIFI + 0.5f; }
+  void setup() override;
+  void loop() override;
+  void dump_config() override;
+
+  // AsyncWebHandler: in front of the captive portal, hands /aiote to the main component
+  bool canHandle(AsyncWebServerRequest *request) const override;
+  void handleRequest(AsyncWebServerRequest *request) override;
+  void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) override;
+
+  void set_parent(AiOnTheEdge *parent) { this->parent_ = parent; }
+  void set_web_base(web_server_base::WebServerBase *base) { this->web_base_ = base; }
+  void set_ap_ssid(const std::string &tmpl) { this->ap_ssid_template_ = tmpl; }
+
+  /// Status for the web interface (built in the main loop, any task may read it)
+  std::string json() const;
+  /// Checks a POST /aiote/wifi body; on success the network is stored and the device restarts
+  bool request(const uint8_t *data, size_t len, std::string *error);
+
+ protected:
+  static bool parse_(const uint8_t *data, size_t len, WifiRequest &out, std::string *error);
+  void apply_(const WifiRequest &req);
+  void update_json_();
+  bool captive_(AsyncWebServerRequest *request) const;
+
+  AiOnTheEdge *parent_{nullptr};
+  web_server_base::WebServerBase *web_base_{nullptr};
+  std::string ap_ssid_template_{"esphome-meter-{mac}"};
+  std::string ap_ssid_;
+  bool hidden_{false};
+  bool has_options_{false};
+  uint8_t min_auth_{1};
+  bool hidden_applied_{false};
+  bool restarting_{false};
+  uint32_t last_json_{0};
+
+  mutable Mutex mutex_;  // guards json_ and pending_
+  std::string json_{"{}"};
+  std::string configured_ssid_;
+  bool has_pending_{false};
+  WifiRequest pending_;
+};
+
+}  // namespace esphome::ai_on_the_edge
+
+#endif

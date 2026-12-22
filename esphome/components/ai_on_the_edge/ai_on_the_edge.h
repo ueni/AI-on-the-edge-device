@@ -38,6 +38,7 @@
 #include "model_store.h"
 #include "net_settings.h"
 #include "readout.h"
+#include "wifi_setup.h"
 
 namespace esphome::ai_on_the_edge {
 
@@ -202,6 +203,12 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   void set_flash_brightness(float brightness) { this->flash_brightness_ = brightness; }
 #endif
   void set_web_server(web_server_base::WebServerBase *base) { this->web_base_ = base; }
+#ifdef USE_WIFI
+  /// WiFi setup in the web interface; it registers the web handler (in front of the captive portal)
+  void set_wifi_setup(WifiSetup *wifi_setup) { this->wifi_setup_ = wifi_setup; }
+#endif
+  /// The web handler may run requests (setup finished)
+  bool web_ready() const { return this->web_ready_.load(); }
   void set_web_page(const uint8_t *data, size_t size) {
     this->web_page_ = data;
     this->web_page_size_ = size;
@@ -276,6 +283,10 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
 
   camera::Camera *camera_{nullptr};
   web_server_base::WebServerBase *web_base_{nullptr};
+#ifdef USE_WIFI
+  WifiSetup *wifi_setup_{nullptr};
+#endif
+  std::atomic<bool> web_ready_{false};
   const uint8_t *web_page_{nullptr};
   size_t web_page_size_{0};
 

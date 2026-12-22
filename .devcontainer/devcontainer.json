@@ -12,16 +12,17 @@
     "source=aiote-esphome-data,target=/home/vscode/.esphome-data,type=volume",
     "source=aiote-esphome-cache,target=/home/vscode/.cache/esphome,type=volume"
   ],
-  // Flashing over USB and JTAG debugging (Linux hosts): uncomment to give the container the USB
-  // serial adapters (major 188) and raw USB devices (189, e.g. ESP-Prog for OpenOCD).
-  // "runArgs": [
-  //   "--device-cgroup-rule=c 188:* rmw",
-  //   "--device-cgroup-rule=c 189:* rmw",
-  //   "-v", "/dev/bus/usb:/dev/bus/usb",
-  //   "-v", "/dev/serial:/dev/serial"
-  // ],
-  // ESP32-CAM-MB only (CH340 = /dev/ttyUSB0; plug it in before the container starts, otherwise the
-  // container does not start): "runArgs": ["--device=/dev/ttyUSB0"],
+  // USB pass-through for flashing, logs and JTAG (Linux hosts), also for devices plugged in later:
+  // the container may use USB serial adapters (ttyUSB: major 188, ttyACM: 166) and raw USB devices
+  // (189, ESP-Prog for OpenOCD). esphome/tools/serial-port.sh finds the adapter in /sys and creates
+  // its /dev node when it was plugged in after the container started.
+  // Docker Desktop (Windows/macOS) has no /dev/bus/usb: remove the "-v" line there (see README).
+  "runArgs": [
+    "--device-cgroup-rule=c 188:* rmw",
+    "--device-cgroup-rule=c 166:* rmw",
+    "--device-cgroup-rule=c 189:* rmw",
+    "-v", "/dev/bus/usb:/dev/bus/usb"
+  ],
   "forwardPorts": [8080, 6052],
   "portsAttributes": {
     "8080": { "label": "Emulated device (QEMU) web server", "onAutoForward": "notify" },

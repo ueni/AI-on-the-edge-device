@@ -167,13 +167,22 @@ body.has-savebar main { padding-bottom:80px; }
 .device input.bad { border-color:var(--err); }
 .device select { max-width:240px; }
 .device .kv > span:nth-child(odd) { color:var(--muted); }
-.device .kv > span:nth-child(even) { word-break:break-all; }
+.device .kv > span:nth-child(even) { overflow-wrap:anywhere; }
 hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
 .progress { height:6px; border-radius:3px; background:var(--surface2); overflow:hidden; }
 .progress > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
 .msg { font-size:13.5px; padding:8px 10px; border-radius:8px; background:var(--surface2); }
 .msg.err { background:var(--err-soft); color:var(--err); }
 .msg.warn { background:var(--warn-soft); color:var(--warn); }
+.msg.info { background:var(--accent-soft); color:var(--text); }
+.device input[type=password] { width:170px; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.nets { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:8px; max-height:220px; overflow:auto; }
+.nets button { display:flex; align-items:center; gap:8px; padding:7px 10px; border:0; border-bottom:1px solid var(--line); background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.nets button:last-child { border-bottom:0; }
+.nets button:hover { background:var(--surface2); }
+.nets button[aria-pressed=true] { background:var(--accent-soft); }
+.nets .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nets .bars { font-size:12px; color:var(--muted); white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -220,6 +229,7 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
   <!-- ======================= Device ======================= -->
   <section id="page-device" hidden>
     <div class="device">
+      <div class="card stack" id="devWifi" hidden></div>
       <div class="card stack" id="devModels"></div>
       <div class="card stack" id="devNetwork"></div>
     </div>
@@ -1197,11 +1207,15 @@ const MODEL_CATALOG = [
 ];
 const SLOT_KEY = ["digit", "analog"], SLOT_NAME = ["Digit model", "Dial model"];
 const kb = (n) => (n / 1024).toFixed(0) + " kB";
-const D = { info: null, pick: [null, null], busy: false, net: null, netErr: {}, confirmReset: -1 };
+const D = { info: null, pick: [null, null], busy: false, net: null, netErr: {}, confirmReset: -1, wifi: null, wifiErr: "" };
 
 async function loadDevice() {
   try { D.info = await (await api("/device")).json(); } catch (e) { D.info = null; toast("Device info: " + e.message, true); }
   if (D.info && !D.net) D.net = JSON.parse(JSON.stringify(D.info.network.settings));
+  if (D.info && D.info.wifi && !D.wifiDirty) {
+    const c = D.info.wifi.configured;
+    D.wifi = { ssid: c.ssid, password: null, hidden: c.hidden, min_auth: c.min_auth, show: false };
+  }
   renderDevice();
 }
 async function chooseModel(slot, value) {
@@ -1349,11 +1363,79 @@ function renderNetwork() {
     n.mode === "static" && h("div", { class: "hint muted small" }, "A wrong static address makes the device unreachable; it can then only be reset by flashing over USB with the flash erased."),
   ];
 }
+// ---------------------------------------------------------------- WiFi
+const signal = (rssi) => rssi >= -60 ? ["▂▄▆█", "very good"] : rssi >= -67 ? ["▂▄▆", "good"] : rssi >= -75 ? ["▂▄", "fair"] : ["▂", "weak"];
+function checkWifi(w) {
+  const pw = w.password;
+  if (!w.ssid) return "Choose a network or enter its name";
+  if (new TextEncoder().encode(w.ssid).length > 32) return "The network name has at most 32 characters";
+  if (pw === null && w.ssid !== D.info.wifi.configured.ssid) return "Enter the password (empty for an open network)";
+  if (pw && !(pw.length >= 8 && pw.length <= 63 && /^[\x20-\x7e]*$/.test(pw)) && !/^[0-9a-fA-F]{64}$/.test(pw)) return "The password needs 8 to 63 characters";
+  return "";
+}
+async function saveWifi() {
+  const w = D.wifi; D.wifiErr = checkWifi(w);
+  if (D.wifiErr) { renderDevice(); return; }
+  const body = { ssid: w.ssid, hidden: w.hidden, min_auth: w.min_auth };
+  if (w.password !== null) body.password = w.password;
+  try {
+    await api("/wifi", { json: body });
+    D.wifiDirty = false; D.wifiSaved = w.ssid; renderDevice();
+  } catch (e) { D.wifiErr = e.message; renderDevice(); }
+}
+function renderWifi() {
+  const wi = D.info.wifi, w = D.wifi, c = wi.configured;
+  const set = (k, v, redraw) => { w[k] = v; D.wifiDirty = true; D.wifiErr = ""; if (redraw) renderDevice(); };
+  const state = wi.connected ? [wi.ssid, "ok"] : wi.mode === "access_point" ? ["access point", "warn"] : ["connecting…", "warn"];
+  const sig = wi.connected ? signal(wi.rssi) : null;
+  const known = wi.networks.some((n) => n.ssid === w.ssid);
+  if (D.wifiSaved) return [
+    h("div", { class: "card-head" }, h("h2", {}, "WiFi"), h("span", { class: "spacer" }), h("span", { class: "badge warn" }, "restarting")),
+    h("div", { class: "msg info" }, `The device restarts and connects to “${D.wifiSaved}”. Connect your phone or computer to that network too and open `,
+      h("b", {}, `http://${wi.hostname || "<name>"}.local${PREFIX}`), " (or the address the router gives it)",
+      `. If the connection fails, the access point “${wi.ap_ssid}” comes back after about a minute.`)];
+  return [
+    h("div", { class: "card-head" }, h("h2", {}, "WiFi"), h("span", { class: "spacer" }), h("span", { class: "badge " + state[1] }, state[0])),
+    wi.mode === "access_point" && h("div", { class: "msg info" }, c.ssid
+      ? `The device cannot reach “${c.ssid}” and runs its access point “${wi.ap_ssid}”. Check the network below.`
+      : `Welcome! The device has no WiFi yet and runs its own access point “${wi.ap_ssid}”. Choose your network, enter the password and save: the device restarts and connects.`),
+    h("div", { class: "kv" },
+      wi.connected && [h("span", {}, "Signal"), h("span", {}, `${sig[0]} ${sig[1]} (${wi.rssi} dBm)`)],
+      S.expert && wi.connected && [h("span", {}, "Channel"), h("span", {}, String(wi.channel))],
+      h("span", {}, "Access point"), h("span", {}, wi.ap_active ? `${wi.ap_ssid} (on, ${wi.ap_ip})` : `${wi.ap_ssid} (off, starts when no network is reachable)`)),
+    wi.networks.length > 0 && h("div", { class: "stack", style: "gap:6px" }, h("span", { class: "muted small" }, "Networks nearby"), h("div", { class: "nets" }, wi.networks.map((n) => {
+      const b = signal(n.rssi);
+      return h("button", { type: "button", "aria-pressed": String(n.ssid === w.ssid), title: `${n.rssi} dBm`,
+        onclick: () => { set("ssid", n.ssid); w.hidden = false; if (n.ssid !== c.ssid && w.password === null) w.password = ""; renderDevice(); } },
+        h("span", { class: "name" }, n.ssid), h("span", { class: "bars" }, (n.lock ? "🔒 " : "") + b[0]));
+    }))),
+    field("Network name (SSID)", wi.networks.length && w.ssid && !known && !w.hidden ? "Not in the list: hidden or out of range?" : null,
+      h("input", { type: "text", value: w.ssid, spellcheck: "false", autocapitalize: "off", maxlength: 32, placeholder: "my-wifi",
+        oninput: (e) => set("ssid", e.target.value), onchange: () => renderDevice() })),
+    field("Password", w.password === null && c.has_password && w.ssid === c.ssid ? "Unchanged when empty" : "Empty for an open network",
+      h("input", { type: w.show ? "text" : "password", value: w.password || "", autocomplete: "new-password", spellcheck: "false", maxlength: 64,
+        placeholder: w.password === null && c.has_password && w.ssid === c.ssid ? "••••••••" : "",
+        oninput: (e) => set("password", e.target.value) })),
+    field("Show password", null, h("input", { type: "checkbox", checked: w.show, onchange: (e) => { w.show = e.target.checked; renderDevice(); } })),
+    field("Hidden network", "The network does not announce its name", h("input", { type: "checkbox", checked: w.hidden, onchange: (e) => set("hidden", e.target.checked, true) })),
+    field("Encryption", "The weakest one accepted", h("select", { onchange: (e) => set("min_auth", e.target.value, true) },
+      [["wpa2", "WPA2 or WPA3 (recommended)"], ["wpa", "WPA, WPA2 or WPA3 (old routers)"], ["wpa3", "WPA3 only"]].map(([v, l]) =>
+        h("option", { value: v, selected: w.min_auth === v }, l)))),
+    D.wifiErr && h("div", { class: "msg err" }, D.wifiErr),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary small", disabled: !D.wifiDirty || !w.ssid, onclick: saveWifi }, "Save & connect"),
+      D.wifiDirty && h("button", { class: "btn ghost small", onclick: () => { D.wifiDirty = false; D.wifiErr = ""; loadDevice(); } }, "Discard")),
+    h("div", { class: "hint muted small" }, "Saving restarts the device."),
+  ];
+}
 function renderDevice() {
   if (S.page !== "device") return;
   if (!D.info) { $("devModels").replaceChildren(h("div", { class: "muted" }, "Loading…")); $("devNetwork").replaceChildren(); return; }
   // keep the focus in a text field while typing
-  const a = document.activeElement; if (a && a.tagName === "INPUT" && a.type === "text" && $("devNetwork").contains(a)) return;
+  const a = document.activeElement;
+  if (a && a.tagName === "INPUT" && (a.type === "text" || a.type === "password") && ($("devNetwork").contains(a) || $("devWifi").contains(a))) return;
+  $("devWifi").hidden = !D.info.wifi;
+  if (D.info.wifi) $("devWifi").replaceChildren(...renderWifi().flat(Infinity).filter(Boolean));
   $("devModels").replaceChildren(...renderModels().flat(Infinity).filter(Boolean));
   $("devNetwork").replaceChildren(...renderNetwork().flat(Infinity).filter(Boolean));
 }
@@ -1389,6 +1471,10 @@ document.addEventListener("keydown", (e) => {
 window.addEventListener("beforeunload", (e) => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
 
 loadFromDevice().then(() => { renderAll(); poll(); }).catch((e) => { toast("Cannot reach the device: " + e.message, true); poll(); });
+// First setup over the access point: straight to the WiFi settings
+api("/device").then((r) => r.json()).then((info) => {
+  if (info.wifi && info.wifi.mode === "access_point" && S.page !== "device") document.querySelector('.tabs button[data-page="device"]').click();
+}).catch(() => {});
 </script>
 </body>
 </html>
