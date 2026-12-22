@@ -102,6 +102,17 @@ There are several options for what to do with that value:
     <img src="images/powermeter.jpg" width="600"> 
   </p>
 
++ ### ESPHome Port 🏠
+  The [ESPHome port](esphome/README.md) runs the same image processing and models as ESPHome firmware
+  for Home Assistant, with a new web interface for setup, model upload and network settings.
+  It can be tried without hardware in the QEMU emulation.
+  <p align="center">
+    <img src="esphome/docs/images/overview.jpg" width="600">
+  </p>
+  <p align="center">
+    <img src="esphome/docs/images/setup-digits.jpg" width="295"> <img src="esphome/docs/images/device.jpg" width="295">
+  </p>
+
 ---
 
 <br>

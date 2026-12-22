@@ -22,7 +22,7 @@ port; the SD card can only hold uploaded models. ESPHome provides WiFi, OTA, log
 | `sim/` | Emulation in Espressif QEMU (see below) |
 | `ai-on-the-edge-esp32cam.yaml` | Example configuration for the ESP32-CAM (AI-Thinker) |
 | `partitions-4mb-models.csv` | Partition table with a `models` partition for uploaded models |
-| `docs/images/` | Screenshots |
+| `docs/images/`, `docs/screenshots.mjs` | Screenshots of the web interface, and the script that takes them in the emulation |
 | `models/` | TFLite models (copies from `sd-card/config`) |
 | `tests/` | Host unit tests (no hardware needed) |
 | `../.devcontainer/` | Build environment |
@@ -138,13 +138,13 @@ servers can be changed in the web interface. The component raises lwIP's limit o
 ## Web interface
 
 Open `http://<device>/aiote`. The settings are stored in NVS on the device and survive
-firmware updates.
+firmware updates. The page follows the light/dark setting of the browser and works on phones:
+
+<p align="center"><img src="docs/images/mobile.jpg" width="720" alt="Overview, setup and device page on a phone"></p>
 
 **Overview** shows each meter (value, raw reading, rate, rejection reason) and the last
 picture with the result of every box. *Correct the value* sets the previous value.
 **Read now** takes a picture and reads the meter with the saved settings.
-
-![Setup: digits](docs/images/setup-digits.jpg)
 
 **Setup** is a guided sequence; all changes are a draft until **Save & read** (bottom bar,
 <kbd>Ctrl</kbd>+<kbd>S</kbd>), which stores them and starts a reading. **Undo** (<kbd>Ctrl</kbd>+<kbd>Z</kbd>)
@@ -165,6 +165,21 @@ and **Discard** work on the draft.
 
 The editor draws on the aligned picture of the last reading (what the models saw), so boxes are
 placed in the frame the firmware uses.
+
+<table>
+  <tr>
+    <td><img src="docs/images/setup-picture.jpg" alt="Setup: picture"><br><b>1. Picture</b>: rotation with grid</td>
+    <td><img src="docs/images/setup-markers.jpg" alt="Setup: markers"><br><b>2. Markers</b>: rated in the browser</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/setup-digits.jpg" alt="Setup: digits"><br><b>3. Digits</b>: boxes with results</td>
+    <td><img src="docs/images/setup-dials.jpg" alt="Setup: dials"><br><b>4. Dials</b>: order and direction</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/setup-reading.jpg" alt="Setup: reading"><br><b>5. Reading</b>: post-processing</td>
+    <td><img src="docs/images/setup-backup.jpg" alt="Setup: backup"><br><b>6. Backup</b>: backup, import of config.ini</td>
+  </tr>
+</table>
 
 ![Device](docs/images/device.jpg)
 
@@ -193,7 +208,16 @@ placed in the frame the firmware uses.
 
 The *Expert* switch (remembered in the browser) shows more:
 
-![Expert mode: diagnostics](docs/images/expert-diagnostics.jpg)
+<table>
+  <tr>
+    <td><img src="docs/images/expert-diagnostics.jpg" alt="Expert mode: diagnostics"><br>Overview with diagnostics</td>
+    <td><img src="docs/images/expert-camera.jpg" alt="Expert mode: camera settings"><br>Camera settings (ESP32-CAM)</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/expert-digits.jpg" alt="Expert mode: digits"><br>Model input and exact coordinates</td>
+    <td><img src="docs/images/expert-reading.jpg" alt="Expert mode: reading"><br>All options and the trace of the last value</td>
+  </tr>
+</table>
 
 * *Overview*: diagnostics with the duration of each step of the last reading, the alignment
   (found marker positions), the models (type, input size, arena use) and free memory; results
