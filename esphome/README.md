@@ -78,16 +78,12 @@ ai_on_the_edge:
   # The access point needs wifi: ap: (password optional) and captive_portal: (network scan, DNS)
   ap_ssid: "{name}-{mac}"
   hostname: "{name}-{mac}"
-  # Defaults of the network settings in the web interface (Device), used until changed there
+  # Defaults of the network settings in the web interface (Device), used until changed there.
+  # The address always comes from DHCP: without an answer the access point opens after
+  # wifi: ap: ap_timeout (default 90 s), and the device keeps trying to connect.
   network:
-    mode: dhcp               # or static
-    static_ip: 192.168.1.200 # static mode, or the fallback address in DHCP mode
-    subnet: 255.255.255.0
-    gateway: 192.168.1.1
-    dns1: 192.168.1.1
+    dns1: 192.168.1.1        # optional: own DNS servers instead of the ones from DHCP
     dns2: 1.1.1.1            # optional
-    dhcp_fallback: true      # DHCP mode: use static_ip when no DHCP server answers ...
-    dhcp_timeout: 20s        # ... within this time (5–40 s)
     ntp_servers: []          # empty: the servers of the sntp time source
   flash_light: flash_light   # light switched on for a picture (esp32_camera only)
   flash_brightness: 50%      # default, adjustable in the web interface (expert mode)
@@ -238,12 +234,11 @@ a summary (network, address, version, models).
   reading runs during an upload. With `model_storage: flash` the digit model may be up to 316 kB
   and the dial model up to 188 kB (all models of the project except the old 348 kB
   `dig-class11_1701_s2` fit).
-* **Network**: DHCP or a static address; in DHCP mode a fixed address is used when no DHCP
-  server answers (default after 20 s, until the next reconnect). DNS servers for static/fallback,
-  optionally also with DHCP. The browser checks the input (address, subnet mask, gateway in the
-  subnet). Changing to another static address moves the device: the page shows the new link. A
-  wrong static address makes the device unreachable over the network; flash over USB with the
-  flash erased to start over.
+* **Network**: the address comes from DHCP. Without a DHCP answer (or a reachable WiFi) the device
+  opens its access point `ai-meter-<mac>` after `ap_timeout` (90 s) and keeps trying to connect
+  meanwhile; the web interface is then at http://192.168.4.1/aiote. Optionally own DNS servers
+  instead of the ones from DHCP (the DHCP ones come back when switched off). The fixed and fallback
+  addresses of earlier versions are gone: stored ones are ignored, the device uses DHCP.
 * **Time**: device time, synchronization state and up to three NTP servers (empty: the servers of
   the firmware).
 * **Performance**: CPU clock: maximum (240 MHz, default), 160 MHz (recommended when the device

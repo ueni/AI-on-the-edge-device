@@ -4,11 +4,12 @@
 
 #include <algorithm>
 #include <cstring>
-#include <initializer_list>
 #include <utility>
 #include <ctime>
 
 #include <esp_netif.h>
+#include <lwip/dns.h>
+#include <lwip/tcpip.h>
 #include <esp_sntp.h>
 #include <nvs.h>
 
@@ -31,11 +32,6 @@ static bool parse_ip(const std::string &s, esp_ip4_addr_t *out) {
   return !s.empty() && esp_netif_str_to_ip4(s.c_str(), out) == ESP_OK;
 }
 
-static bool valid_mask(uint32_t mask_host_order) {
-  // contiguous ones from the top, not 0
-  return mask_host_order != 0 && ((~mask_host_order + 1) & ~mask_host_order) == 0;
-}
-
 static std::string ip_to_string(uint32_t addr) {
   esp_ip4_addr_t ip{addr};
   char buf[16];
@@ -55,15 +51,8 @@ bool NetworkManager::parse(const std::string &json, NetworkSettings &out, std::s
   for (JsonObjectConst src : {defaults.as<JsonObjectConst>(), doc.as<JsonObjectConst>()}) {
     if (src.isNull())
       continue;
-    if (src["mode"].is<const char *>())
-      out.dhcp = strcmp(src["mode"].as<const char *>(), "static") != 0;
-    if (src["fallback"].is<bool>())
-      out.fallback = src["fallback"];
-    if (src["fallback_timeout"].is<int>())
-      out.fallback_timeout_s = std::max(5, std::min(40, src["fallback_timeout"].as<int>()));  // WiFi gives up after 46 s
-    const std::initializer_list<std::pair<const char *, std::string *>> fields = {
-        {"ip", &out.ip}, {"subnet", &out.subnet}, {"gateway", &out.gateway}, {"dns1", &out.dns1}, {"dns2", &out.dns2}};
-    for (auto [key, field] : fields) {
+    // older settings may still have mode, ip, subnet, gateway and fallback: ignored (always DHCP)
+    for (auto [key, field] : {std::pair<const char *, std::string *>{"dns1", &out.dns1}, {"dns2", &out.dns2}}) {
       if (src[key].is<const char *>())
         *field = src[key].as<const char *>();
     }
@@ -79,23 +68,10 @@ bool NetworkManager::parse(const std::string &json, NetworkSettings &out, std::s
     }
   }
 
-  esp_ip4_addr_t ip, mask, gw, dns;
-  const bool needs_address = !out.dhcp || out.fallback;
-  if (needs_address) {
-    if (!parse_ip(out.ip, &ip) || ip.addr == 0) {
-      *error = "invalid IP address";
-      return false;
-    }
-    if (!parse_ip(out.subnet, &mask) || !valid_mask(__builtin_bswap32(mask.addr))) {
-      *error = "invalid subnet mask";
-      return false;
-    }
-    if (!out.gateway.empty()) {
-      if (!parse_ip(out.gateway, &gw) || (gw.addr & mask.addr) != (ip.addr & mask.addr)) {
-        *error = "the gateway must be in the subnet of the IP address";
-        return false;
-      }
-    }
+  esp_ip4_addr_t dns;
+  if (out.dhcp_dns_override && !parse_ip(out.dns1, &dns)) {
+    *error = "own DNS servers: the first one is missing";
+    return false;
   }
   for (const std::string *d : {&out.dns1, &out.dns2}) {
     if (!d->empty() && !parse_ip(*d, &dns)) {
@@ -135,9 +111,8 @@ void NetworkManager::setup() {
     if (name != nullptr && name[0] != '\0')
       this->yaml_ntp_.emplace_back(name);
   }
-  ESP_LOGCONFIG(TAG, "Network: %s%s%s", this->settings_.dhcp ? "DHCP" : "static ",
-                this->settings_.dhcp ? (this->settings_.fallback ? ", fallback " : "") : "",
-                (!this->settings_.dhcp || this->settings_.fallback) ? this->settings_.ip.c_str() : "");
+  ESP_LOGCONFIG(TAG, "Network: DHCP%s%s", this->settings_.dhcp_dns_override ? ", DNS " : "",
+                this->settings_.dhcp_dns_override ? this->settings_.dns1.c_str() : "");
   this->apply_ntp_();
 }
 
@@ -166,42 +141,35 @@ esp_netif_obj *NetworkManager::netif_() const {
   return n;
 }
 
-void NetworkManager::apply_static_(esp_netif_obj *netif) {
-  esp_netif_ip_info_t info{};
-  parse_ip(this->settings_.ip, &info.ip);
-  parse_ip(this->settings_.subnet, &info.netmask);
-  parse_ip(this->settings_.gateway, &info.gw);
-  esp_err_t err = esp_netif_dhcpc_stop(netif);
-  if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED)
-    ESP_LOGW(TAG, "Stopping DHCP failed: %s", esp_err_to_name(err));
-  // posts the GOT_IP event, so the network components see the address
-  err = esp_netif_set_ip_info(netif, &info);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Setting the address failed: %s", esp_err_to_name(err));
-    return;
-  }
-  this->static_active_ = true;
-  this->apply_dns_(netif);
-}
-
 void NetworkManager::apply_dns_(esp_netif_obj *netif) {
-  esp_netif_dns_info_t dns{};
-  dns.ip.type = ESP_IPADDR_TYPE_V4;
-  if (parse_ip(this->settings_.dns1, &dns.ip.u_addr.ip4))
-    esp_netif_set_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns);
-  if (parse_ip(this->settings_.dns2, &dns.ip.u_addr.ip4))
-    esp_netif_set_dns_info(netif, ESP_NETIF_DNS_BACKUP, &dns);
-}
-
-void NetworkManager::start_dhcp_(esp_netif_obj *netif) {
-  esp_netif_dhcp_status_t status;
-  if (esp_netif_dhcpc_get_status(netif, &status) == ESP_OK && status != ESP_NETIF_DHCP_STARTED) {
-    esp_err_t err = esp_netif_dhcpc_start(netif);
-    if (err != ESP_OK)
-      ESP_LOGW(TAG, "Starting DHCP failed: %s", esp_err_to_name(err));
+  const esp_netif_dns_type_t types[2] = {ESP_NETIF_DNS_MAIN, ESP_NETIF_DNS_BACKUP};
+  const std::string *own[2] = {&this->settings_.dns1, &this->settings_.dns2};
+  for (int i = 0; i < 2; i++) {
+    esp_netif_dns_info_t cur{}, want{};
+    esp_netif_get_dns_info(netif, types[i], &cur);
+    if (!this->dns_applied_)
+      this->dhcp_dns_[i] = cur.ip.u_addr.ip4.addr;  // from DHCP: restored when switched off
+    want.ip.type = ESP_IPADDR_TYPE_V4;
+    if (this->settings_.dhcp_dns_override) {
+      if (!parse_ip(*own[i], &want.ip.u_addr.ip4))
+        continue;  // no second own server: the one from DHCP stays
+    } else {
+      want.ip.u_addr.ip4.addr = this->dhcp_dns_[i];
+    }
+    if (cur.ip.u_addr.ip4.addr == want.ip.u_addr.ip4.addr)
+      continue;
+    if (want.ip.u_addr.ip4.addr != 0) {
+      esp_netif_set_dns_info(netif, types[i], &want);
+    } else {
+      // DHCP had no such server: esp_netif refuses 0.0.0.0, lwIP clears it
+#if LWIP_TCPIP_CORE_LOCKING
+      LOCK_TCPIP_CORE();
+      dns_setserver(i, nullptr);
+      UNLOCK_TCPIP_CORE();
+#endif
+    }
   }
-  this->static_active_ = false;
-  this->fallback_active_ = false;
+  this->dns_applied_ = this->settings_.dhcp_dns_override;
 }
 
 void NetworkManager::apply_ntp_() {
@@ -234,59 +202,31 @@ void NetworkManager::loop() {
   if (netif == nullptr)
     return;
 
-  const bool up = esp_netif_is_netif_up(netif);
-  if (!up) {
-    if (this->link_up_)
-      ESP_LOGD(TAG, "Link down");
-    this->link_up_ = false;
-    this->static_active_ = false;
-    this->fallback_active_ = false;
+  if (!esp_netif_is_netif_up(netif)) {
+    this->dns_applied_ = false;  // a new lease brings the DHCP servers again
     return;
-  }
-  if (!this->link_up_) {
-    this->link_up_ = true;
-    this->link_since_ = now;
-    // DHCP mode: the client may still be stopped from a static address before the reconnect
-    if (this->settings_.dhcp)
-      this->start_dhcp_(netif);
   }
   if (this->reapply_ && (int32_t) (now - this->reapply_at_) < 0)
     return;  // new settings: wait until the answer to the web request has left
-  if (this->reapply_) {
-    this->reapply_ = false;
-    if (this->settings_.dhcp && this->static_active_) {
-      ESP_LOGI(TAG, "Switching to DHCP");
-      this->start_dhcp_(netif);
-      this->link_since_ = now;  // the fallback waits again
-    }
-    this->static_active_ = false;  // static mode: set again below with the new values
-  }
-
   esp_netif_ip_info_t info{};
   esp_netif_get_ip_info(netif, &info);
-  if (!this->settings_.dhcp) {
-    if (!this->static_active_) {
-      ESP_LOGI(TAG, "Using the static address %s", this->settings_.ip.c_str());
-      this->apply_static_(netif);
-    }
+  if (info.ip.addr == 0)
+    return;  // no DHCP answer yet (without one, the WiFi component opens the access point)
+  if (this->reapply_) {
+    this->reapply_ = false;
+    if (this->dns_applied_ || this->settings_.dhcp_dns_override)
+      this->apply_dns_(netif);  // own servers changed, or switched off: the DHCP ones again
     return;
   }
-  if (info.ip.addr == 0) {
-    if (this->settings_.fallback && !this->fallback_active_ &&
-        now - this->link_since_ > this->settings_.fallback_timeout_s * 1000) {
-      ESP_LOGW(TAG, "No answer from a DHCP server in %u s, using the fallback address %s",
-               (unsigned) this->settings_.fallback_timeout_s, this->settings_.ip.c_str());
-      this->apply_static_(netif);
-      this->fallback_active_ = this->static_active_;
-    }
-    return;
-  }
-  if (this->settings_.dhcp_dns_override && !this->static_active_) {
+  if (this->settings_.dhcp_dns_override) {
     // DHCP (also a lease renewal) may set its own DNS servers again
     esp_netif_dns_info_t cur{}, want{};
     esp_netif_get_dns_info(netif, ESP_NETIF_DNS_MAIN, &cur);
-    if (parse_ip(this->settings_.dns1, &want.ip.u_addr.ip4) && cur.ip.u_addr.ip4.addr != want.ip.u_addr.ip4.addr)
+    if (!this->dns_applied_ ||
+        (parse_ip(this->settings_.dns1, &want.ip.u_addr.ip4) && cur.ip.u_addr.ip4.addr != want.ip.u_addr.ip4.addr)) {
+      this->dns_applied_ = false;  // the servers present now are the DHCP ones
       this->apply_dns_(netif);
+    }
   }
 }
 
@@ -296,21 +236,12 @@ void NetworkManager::status_json(JsonObject o) const {
   if (netif != nullptr)
     esp_netif_get_ip_info(netif, &info);
   o["ip"] = ip_to_string(info.ip.addr);
-  o["source"] = info.ip.addr == 0 ? "none"
-                : this->fallback_active_ ? "fallback"
-                : this->static_active_   ? "static"
-                                         : "dhcp";
+  o["source"] = info.ip.addr == 0 ? "none" : "dhcp";
 }
 
 void NetworkManager::to_json(JsonObject root) const {
   const NetworkSettings &s = this->settings_;
   JsonObject st = root["settings"].to<JsonObject>();
-  st["mode"] = s.dhcp ? "dhcp" : "static";
-  st["fallback"] = s.fallback;
-  st["fallback_timeout"] = s.fallback_timeout_s;
-  st["ip"] = s.ip;
-  st["subnet"] = s.subnet;
-  st["gateway"] = s.gateway;
   st["dns1"] = s.dns1;
   st["dns2"] = s.dns2;
   st["dhcp_dns_override"] = s.dhcp_dns_override;

@@ -228,6 +228,7 @@ void WifiSetup::update_json_() {
   doc["hostname"] = App.get_name();
   doc["hostname_default"] = this->default_name_;
   doc["ap_ssid"] = this->ap_ssid_;
+  doc["ap_timeout_s"] = this->ap_timeout_s_;
   doc["ap_active"] = wifi->is_ap_active();
   if (wifi->is_ap_active())
     doc["ap_ip"] = wifi->wifi_soft_ap_ip().str_to(buf);
