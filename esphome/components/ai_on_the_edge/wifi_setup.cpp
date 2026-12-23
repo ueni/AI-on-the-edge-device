@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 
+#include <esp_wifi.h>
 #include <nvs.h>
 
 #include "ai_on_the_edge.h"
@@ -137,6 +138,24 @@ void WifiSetup::loop() {
     }
   }
 
+  // Access point without 802.11n: a new client got the fast HT rates first, which the camera's
+  // interference hits hardest; until the rate control had stepped down the first seconds were lost
+  // (no DHCP answer for 10-60 s). 54 Mbit/s are plenty for this device. Checked again whenever
+  // the access point is (re)started.
+  const uint32_t now = millis();
+  if (now - this->ap_protocol_check_ > 1000) {
+    this->ap_protocol_check_ = now;
+    wifi_mode_t mode;
+    uint8_t protocol;
+    constexpr uint8_t BG = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G;
+    if (esp_wifi_get_mode(&mode) == ESP_OK && (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA) &&
+        esp_wifi_get_protocol(WIFI_IF_AP, &protocol) == ESP_OK && protocol != BG) {
+      const esp_err_t err = esp_wifi_set_protocol(WIFI_IF_AP, BG);
+      if (err != ESP_OK)
+        ESP_LOGW(TAG, "Access point protocol: %s", esp_err_to_name(err));
+    }
+  }
+
   bool apply = false, apply_hostname = false;
   WifiRequest req;
   std::string hostname;
@@ -176,7 +195,6 @@ void WifiSetup::loop() {
     apply = true;  // update the JSON now
   }
 
-  const uint32_t now = millis();
   if (apply || this->last_json_ == 0 || now - this->last_json_ >= JSON_INTERVAL_MS) {
     this->last_json_ = now == 0 ? 1 : now;
     this->update_json_();

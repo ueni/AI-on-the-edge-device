@@ -201,6 +201,7 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
 #ifdef AIOTE_ESP32_CAMERA
   /// The same camera, when it is an esp32_camera: enables the camera settings of the web interface
   void set_esp32_camera(esp32_camera::ESP32Camera *camera) { this->esp32_camera_ = camera; }
+  void set_camera_xclk_pin(int pin) { this->camera_xclk_pin_ = pin; }
 #endif
 #ifdef AIOTE_FLASH_LIGHT
   /// Light switched on while a picture is taken (brightness from the web interface)
@@ -278,6 +279,15 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
 
   void send_jpeg_(AsyncWebServerRequest *request, bool raw);
   void apply_camera_settings_();
+  /// Weakest drive on the camera lines: their 20 MHz edges disturbed WiFi (the antenna is next to the
+  /// camera connector)
+  void reduce_camera_emi_();
+  int camera_xclk_pin_{-1};
+  /// The sensor's pixel clock runs only while data flows (far less interference), except while a
+  /// full size picture is taken: in that sensor mode the gated clock gave no frames
+  void camera_gate_loop_();
+  int8_t camera_gated_{-1};  ///< -1: unknown
+  uint32_t camera_full_needed_at_{0};
   bool camera_settings_supported_() const;
 
   CameraSettings camera_settings_;
