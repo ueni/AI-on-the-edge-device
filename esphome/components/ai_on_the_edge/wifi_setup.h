@@ -75,6 +75,7 @@ class WifiSetup : public Component, public AsyncWebHandler {
   bool has_options_{false};
   uint8_t min_auth_{1};
   bool hidden_applied_{false};
+  uint32_t ap_protocol_check_{0};
   bool restarting_{false};
   uint32_t ap_timeout_s_{0};
   uint32_t last_json_{0};

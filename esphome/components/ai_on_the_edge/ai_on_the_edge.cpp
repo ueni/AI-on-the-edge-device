@@ -24,6 +24,7 @@
 #include <nvs.h>
 #ifdef AIOTE_ESP32_CAMERA
 #include <esp_camera.h>
+#include <driver/gpio.h>
 #endif
 
 #include "esphome/components/json/json_util.h"
@@ -575,7 +576,65 @@ void AiOnTheEdge::apply_camera_settings_() {
   set(c.dcw, s->set_dcw);
   set(c.denoise, s->set_denoise);
   set(c.sharpness, s->set_sharpness);
+  this->reduce_camera_emi_();
+  this->camera_gated_ = -1;  // set again by camera_gate_loop_() (a driver restart resets the sensor)
   ESP_LOGD(TAG, "Camera settings applied");
+#endif
+}
+
+#ifdef AIOTE_ESP32_CAMERA
+namespace {
+// Whether the camera has requesters (ours, Home Assistant, web server, the idle picture): its
+// has_requested_image_() is protected and the class final. Access is not checked in an explicit
+// instantiation ([temp.spec.general]), which hands out the member pointer.
+struct CameraRequestedTag {
+  using type = bool (esp32_camera::ESP32Camera::*)() const;
+  friend type camera_requested(CameraRequestedTag);
+};
+template<typename Tag, typename Tag::type M> struct ExposeMember {
+  friend typename Tag::type camera_requested(Tag) { return M; }
+};
+template struct ExposeMember<CameraRequestedTag, &esp32_camera::ESP32Camera::has_requested_image_>;
+// gated again this long after the last full size request (requests come in bursts)
+constexpr uint32_t CAMERA_GATE_AFTER_MS = 1000;
+}  // namespace
+#endif
+
+void AiOnTheEdge::camera_gate_loop_() {
+#ifdef AIOTE_ESP32_CAMERA
+  // The driver runs in this task: it cannot go away meanwhile
+  if (this->esp32_camera_ == nullptr || this->esp32_camera_->is_failed())
+    return;
+  sensor_t *s = esp_camera_sensor_get();
+  if (s == nullptr || s->id.PID != OV2640_PID || s->set_reg == nullptr)
+    return;
+  const uint32_t now = millis();
+  // The live view (320x240) works with the gated clock
+  const bool full = !this->live_active_() &&
+                    ((this->esp32_camera_->*camera_requested(CameraRequestedTag{}))() ||
+                     this->state_.load() == FlowState::WAITING_FOR_IMAGE);
+  if (full)
+    this->camera_full_needed_at_ = now;
+  const bool gate = !full && now - this->camera_full_needed_at_ > CAMERA_GATE_AFTER_MS;
+  if ((int8_t) gate == this->camera_gated_)
+    return;
+  // COM10 bit 5 in the sensor bank: PCLK does not toggle during the horizontal blank
+  if (s->set_reg(s, 0x100 | 0x15, 0x20, gate ? 0x20 : 0x00) >= 0) {
+    this->camera_gated_ = gate;
+    ESP_LOGV(TAG, "Camera pixel clock %s", gate ? "gated" : "free running");
+  }
+#endif
+}
+
+void AiOnTheEdge::reduce_camera_emi_() {
+#ifdef AIOTE_ESP32_CAMERA
+  // The clock to the sensor (20 MHz): default drive about 20 mA, 5 mA is plenty for the short line
+  if (this->camera_xclk_pin_ >= 0)
+    gpio_set_drive_capability((gpio_num_t) this->camera_xclk_pin_, GPIO_DRIVE_CAP_0);
+  // OV2640 outputs (pixel clock, data, sync): the driver sets 3x drive (COM2 in the sensor bank)
+  sensor_t *s = esp_camera_sensor_get();
+  if (s != nullptr && s->id.PID == OV2640_PID && s->set_reg != nullptr)
+    s->set_reg(s, 0x100 | 0x09, 0x03, 0x00);
 #endif
 }
 
@@ -832,6 +891,7 @@ void AiOnTheEdge::live_loop_() {
 void AiOnTheEdge::loop() {
   this->network_.loop();
   this->live_loop_();
+  this->camera_gate_loop_();
   if (this->restart_pending_.exchange(false)) {
     ESP_LOGI(TAG, "Restart requested in the web interface");
     this->set_timeout(500, []() { App.safe_reboot(); });

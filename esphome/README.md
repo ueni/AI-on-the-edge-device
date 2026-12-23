@@ -262,6 +262,29 @@ If it still happens:
   cable; ESP32-CAM-MB: the USB cable is the supply;
 * add a capacitor (470–1000 µF, ≥ 6.3 V) between 5V and GND of the ESP32-CAM.
 
+### WiFi and the camera
+
+The running camera sensor disturbs WiFi: its antenna is next to the camera connector. Without
+countermeasures the access point gave an address only after 10–60 s and the web interface timed
+out. The firmware therefore:
+
+* drives the camera lines as weakly as possible (camera clock pin 5 mA, OV2640 outputs 1x);
+* lets the OV2640 pixel clock run only while data flows, except while a full size picture is taken
+  (that sensor mode gives no frames with it);
+* runs the access point with 802.11b/g: the fast 802.11n rates suffered most, and a new client lost
+  its first seconds (DHCP) until the rate control had stepped down.
+
+Measured on an ESP32-CAM on a 10 W supply, laptop on the access point:
+
+| | before | now |
+|---|---|---|
+| address (DHCP) | 9–43 s, sometimes none | 0.6–4.4 s |
+| ping | up to 100 % loss, average 0.5 s | 0 % loss, average 5–40 ms |
+| web interface (37 kB) | timeouts | 0.1–0.4 s, rarely 1 s |
+| live view | 0 frames | 7–16 frames/s |
+
+A weak supply (PC port) makes it much worse: use a power supply.
+
 ### Expert mode
 
 The *Expert* switch (remembered in the browser) shows more:

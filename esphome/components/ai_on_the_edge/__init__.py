@@ -359,6 +359,10 @@ async def to_code(config):
         cg.add_define("AIOTE_ESP32_CAMERA")
         cg.add_define("USE_ESP32_CAMERA_CAPTURE")
         cg.add(var.set_esp32_camera(cam))
+        # weakest drive on the camera clock pin (its edges disturbed WiFi)
+        extclk = CORE.config["esp32_camera"].get("external_clock")
+        if extclk is not None:
+            cg.add(var.set_camera_xclk_pin(extclk["pin"]))
         if CONF_FLASH_LIGHT in config:
             cg.add_define("AIOTE_FLASH_LIGHT")
             cg.add(var.set_flash_light(await cg.get_variable(config[CONF_FLASH_LIGHT])))
