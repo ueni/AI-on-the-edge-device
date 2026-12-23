@@ -28,3 +28,6 @@ code/edgeAI.code-workspace
 .DS_Store
 tools/parameter-tooltip-generator/html
 tools/parameter-tooltip-generator/AI-on-the-edge-device-docs
+
+# ESPHome build output (esphome/*.yaml: build_path)
+/.build/

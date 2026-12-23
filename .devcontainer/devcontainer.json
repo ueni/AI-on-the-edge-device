@@ -6,8 +6,10 @@
   },
   "remoteUser": "vscode",
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  // ESPHome builds into .build/<name> of the repository (firmware, ELF for debugging)
+  "containerEnv": { "ESPHOME_BUILD_PATH": "${containerWorkspaceFolder}/.build" },
   "mounts": [
-    // Toolchains and build caches survive container rebuilds
+    // Toolchains and caches survive container rebuilds (the builds themselves are in .build/)
     "source=aiote-esphome-platformio,target=/home/vscode/.platformio,type=volume",
     "source=aiote-esphome-data,target=/home/vscode/.esphome-data,type=volume",
     "source=aiote-esphome-cache,target=/home/vscode/.cache/esphome,type=volume"

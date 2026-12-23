@@ -2,7 +2,8 @@
   // Tasks for the ESPHome port (run inside the dev container: Terminal > Run Task).
   // Hardware config: esphome/ai-on-the-edge-esp32cam.yaml, emulation: esphome/sim/ai-on-the-edge-qemu.yaml
   "version": "2.0.0",
-  "options": { "cwd": "${workspaceFolder}/esphome" },
+  // Build output in .build/<name> of the repository (also set in the dev container)
+  "options": { "cwd": "${workspaceFolder}/esphome", "env": { "ESPHOME_BUILD_PATH": "${workspaceFolder}/.build" } },
   "tasks": [
     // ---------------------------------------------------------------- hardware
     {
@@ -46,7 +47,7 @@
       "label": "USB: flash factory image (safe speed)",
       "detail": "esptool at 115200 baud: bootloader, partition table and app; needed once for the new partition table",
       "type": "shell",
-      "command": "PORT=$(tools/serial-port.sh) && python3 -m esptool --chip esp32 --port \"$PORT\" --baud 115200 write-flash 0x0 \"$ESPHOME_DATA_DIR/build/watermeter/build/firmware.factory.bin\"",
+      "command": "PORT=$(tools/serial-port.sh) && python3 -m esptool --chip esp32 --port \"$PORT\" --baud 115200 write-flash 0x0 \"../.build/watermeter/build/firmware.factory.bin\"",
       "problemMatcher": []
     },
     {
@@ -111,7 +112,7 @@
       "label": "JTAG: flash firmware",
       "detail": "Writes the last build (factory image) over JTAG and resets",
       "type": "shell",
-      "command": "openocd -f ${input:jtagBoard} -c \"program_esp $ESPHOME_DATA_DIR/build/watermeter/build/firmware.factory.bin 0x0 verify reset exit\"",
+      "command": "openocd -f ${input:jtagBoard} -c \"program_esp ../.build/watermeter/build/firmware.factory.bin 0x0 verify reset exit\"",
       "problemMatcher": []
     },
     {
@@ -126,7 +127,7 @@
       "label": "Emulation: build",
       "type": "shell",
       "command": "esphome compile ai-on-the-edge-qemu.yaml",
-      "options": { "cwd": "${workspaceFolder}/esphome/sim" },
+      "options": { "cwd": "${workspaceFolder}/esphome/sim", "env": { "ESPHOME_BUILD_PATH": "${workspaceFolder}/.build" } },
       "problemMatcher": []
     },
     {
@@ -134,7 +135,7 @@
       "detail": "Build and start the firmware in QEMU; web interface on http://localhost:8080/aiote (quit: Ctrl-A X)",
       "type": "shell",
       "command": "./run-qemu.sh",
-      "options": { "cwd": "${workspaceFolder}/esphome/sim" },
+      "options": { "cwd": "${workspaceFolder}/esphome/sim", "env": { "ESPHOME_BUILD_PATH": "${workspaceFolder}/.build" } },
       "problemMatcher": []
     },
     {
@@ -142,7 +143,7 @@
       "detail": "Forget the settings made in the web interface (back to the defaults from the YAML)",
       "type": "shell",
       "command": "./run-qemu.sh --reset",
-      "options": { "cwd": "${workspaceFolder}/esphome/sim" },
+      "options": { "cwd": "${workspaceFolder}/esphome/sim", "env": { "ESPHOME_BUILD_PATH": "${workspaceFolder}/.build" } },
       "problemMatcher": []
     },
     {
@@ -150,7 +151,7 @@
       "detail": "Used by the launch configuration: build, start QEMU halted, wait for GDB on :1234",
       "type": "shell",
       "command": "./run-qemu.sh --debug",
-      "options": { "cwd": "${workspaceFolder}/esphome/sim" },
+      "options": { "cwd": "${workspaceFolder}/esphome/sim", "env": { "ESPHOME_BUILD_PATH": "${workspaceFolder}/.build" } },
       "isBackground": true,
       "problemMatcher": {
         "owner": "qemu",

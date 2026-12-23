@@ -33,11 +33,14 @@ done
 
 command -v qemu-system-xtensa >/dev/null || { echo "qemu-system-xtensa not found (use the dev container)" >&2; exit 1; }
 
+# Build output in .build/<name> of the repository (as in the dev container)
+export ESPHOME_BUILD_PATH="${ESPHOME_BUILD_PATH:-$(cd "$HERE/../.." && pwd)/.build}"
+
 if [[ $build -eq 1 ]]; then
   (cd "$HERE" && esphome compile "$CONFIG")
 fi
 
-BUILD_DIR="${ESPHOME_DATA_DIR:-$HERE/.esphome}/build/$NAME/build"
+BUILD_DIR="$ESPHOME_BUILD_PATH/$NAME/build"
 [[ -f "$BUILD_DIR/flasher_args.json" ]] || { echo "No build found in $BUILD_DIR" >&2; exit 1; }
 
 mkdir -p "$STATE_DIR"

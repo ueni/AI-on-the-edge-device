@@ -18,21 +18,21 @@
       "postDebugTask": "Emulation: stop",
       "setupCommands": [
         { "text": "set pagination off" },
-        { "text": "source ${env:ESPHOME_DATA_DIR}/build/aiote-qemu/build/gdbinit/prefix_map", "ignoreFailures": true }
+        { "text": "source ${workspaceFolder}/.build/aiote-qemu/build/gdbinit/prefix_map", "ignoreFailures": true }
       ],
       "sourceFileMap": {
         "/COMPONENT_SRC_DIR/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
         "/COMPONENT_SRC_DIR/esphome/components/sim_camera": "${workspaceFolder}/esphome/components/sim_camera",
-        "${env:ESPHOME_DATA_DIR}/build/aiote-qemu/src/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
-        "${env:ESPHOME_DATA_DIR}/build/aiote-qemu/src/esphome/components/sim_camera": "${workspaceFolder}/esphome/components/sim_camera",
-        "/COMPONENT_SRC_DIR": "${env:ESPHOME_DATA_DIR}/build/aiote-qemu/src"
+        "${workspaceFolder}/.build/aiote-qemu/src/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
+        "${workspaceFolder}/.build/aiote-qemu/src/esphome/components/sim_camera": "${workspaceFolder}/esphome/components/sim_camera",
+        "/COMPONENT_SRC_DIR": "${workspaceFolder}/.build/aiote-qemu/src"
       }
     },
     {
       "name": "Hardware: debug via JTAG (reset)",
       "type": "cppdbg",
       "request": "launch",
-      "program": "${env:ESPHOME_DATA_DIR}/build/watermeter/build/firmware.elf",
+      "program": "${workspaceFolder}/.build/watermeter/build/firmware.elf",
       "cwd": "${workspaceFolder}/esphome",
       "MIMode": "gdb",
       "miDebuggerPath": "xtensa-esp32-elf-gdb",
@@ -44,7 +44,7 @@
         { "text": "set pagination off" },
         { "text": "set remotetimeout 20" },
         { "text": "set remote hardware-watchpoint-limit 2" },
-        { "text": "source ${env:ESPHOME_DATA_DIR}/build/watermeter/build/gdbinit/prefix_map", "ignoreFailures": true }
+        { "text": "source ${workspaceFolder}/.build/watermeter/build/gdbinit/prefix_map", "ignoreFailures": true }
       ],
       "postRemoteConnectCommands": [
         { "text": "monitor reset halt" },
@@ -52,15 +52,15 @@
       ],
       "sourceFileMap": {
         "/COMPONENT_SRC_DIR/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
-        "${env:ESPHOME_DATA_DIR}/build/watermeter/src/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
-        "/COMPONENT_SRC_DIR": "${env:ESPHOME_DATA_DIR}/build/watermeter/src"
+        "${workspaceFolder}/.build/watermeter/src/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
+        "/COMPONENT_SRC_DIR": "${workspaceFolder}/.build/watermeter/src"
       }
     },
     {
       "name": "Hardware: attach via JTAG (no reset)",
       "type": "cppdbg",
       "request": "launch",
-      "program": "${env:ESPHOME_DATA_DIR}/build/watermeter/build/firmware.elf",
+      "program": "${workspaceFolder}/.build/watermeter/build/firmware.elf",
       "cwd": "${workspaceFolder}/esphome",
       "MIMode": "gdb",
       "miDebuggerPath": "xtensa-esp32-elf-gdb",
@@ -72,7 +72,7 @@
         { "text": "set pagination off" },
         { "text": "set remotetimeout 20" },
         { "text": "set remote hardware-watchpoint-limit 2" },
-        { "text": "source ${env:ESPHOME_DATA_DIR}/build/watermeter/build/gdbinit/prefix_map", "ignoreFailures": true }
+        { "text": "source ${workspaceFolder}/.build/watermeter/build/gdbinit/prefix_map", "ignoreFailures": true }
       ],
       "postRemoteConnectCommands": [
         { "text": "monitor halt" },
@@ -80,8 +80,8 @@
       ],
       "sourceFileMap": {
         "/COMPONENT_SRC_DIR/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
-        "${env:ESPHOME_DATA_DIR}/build/watermeter/src/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
-        "/COMPONENT_SRC_DIR": "${env:ESPHOME_DATA_DIR}/build/watermeter/src"
+        "${workspaceFolder}/.build/watermeter/src/esphome/components/ai_on_the_edge": "${workspaceFolder}/esphome/components/ai_on_the_edge",
+        "/COMPONENT_SRC_DIR": "${workspaceFolder}/.build/watermeter/src"
       }
     }
   ]
