@@ -1,15 +1,17 @@
-# Checks every push and pull request: host tests, configuration, firmware and emulation build.
+# Host tests, configuration, firmware and emulation build. Runs once per change: for pushes to the
+# main branch, and for pull requests (other branches build through their pull request, or by hand:
+# Actions > Build > Run workflow). Releases: release.yaml.
 name: Build
 
 on:
   push:
-    branches-ignore: [release, firmware]   # release: release.yaml, firmware: release files only
-    tags-ignore: ["v*"]                    # tags: release.yaml
+    branches: [ESPHome]
   pull_request:
   workflow_dispatch:
 
+# a newer push to the same branch or pull request replaces a running build
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
