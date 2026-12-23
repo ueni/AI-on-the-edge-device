@@ -4,30 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Meter reader</title>
+<title>ai-meter</title>
+<script>document.documentElement.dataset.theme = localStorage.getItem("aiote.theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
 <style>
 :root {
   --bg:#f5f6f8; --surface:#fff; --surface2:#f0f2f5; --text:#111827; --muted:#6b7280; --line:#e5e7eb;
   --accent:#2563eb; --accent-soft:#dbeafe; --ok:#16a34a; --ok-soft:#dcfce7; --warn:#d97706; --warn-soft:#fef3c7;
-  --err:#dc2626; --err-soft:#fee2e2; --radius:14px; --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.1);
+  --err:#dc2626; --err-soft:#fee2e2; --radius:12px; --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.1);
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg:#0b0f17; --surface:#141a24; --surface2:#1c2431; --text:#e5e7eb; --muted:#9ca3af; --line:#273142;
+:root[data-theme=dark] { color-scheme:dark;
+  --bg:#0b0f17; --surface:#141a24; --surface2:#1c2431; --text:#e5e7eb; --muted:#9ca3af; --line:#273142;
     --accent:#60a5fa; --accent-soft:#1e3a5f; --ok:#4ade80; --ok-soft:#14532d; --warn:#fbbf24; --warn-soft:#4a3410;
     --err:#f87171; --err-soft:#4c1d1d; --shadow:none; }
-}
+:root[data-theme=light] { color-scheme:light; }
 * { box-sizing:border-box; }
 html { -webkit-text-size-adjust:100%; }
-body { margin:0; font:15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+body { margin:0; font:14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
 button, input, select, textarea { font:inherit; color:inherit; }
 [hidden] { display:none !important; }
 
 /* top bar */
-.top { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:12px; padding:10px 16px;
+.top { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:10px; padding:6px 12px;
   background:color-mix(in srgb, var(--surface) 85%, transparent); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
 .brand { font-weight:700; letter-spacing:-.01em; margin-right:4px; }
 .tabs { display:flex; gap:2px; background:var(--surface2); padding:3px; border-radius:10px; }
-.tabs button { border:0; background:transparent; padding:5px 14px; border-radius:8px; cursor:pointer; color:var(--muted); font-weight:500; }
+.tabs button { border:0; background:transparent; padding:4px 12px; border-radius:8px; cursor:pointer; color:var(--muted); font-weight:500; }
 .tabs button[aria-selected=true] { background:var(--surface); color:var(--text); box-shadow:var(--shadow); }
 .spacer { flex:1; }
 .pill { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); white-space:nowrap; }
@@ -37,7 +38,7 @@ button, input, select, textarea { font:inherit; color:inherit; }
 @keyframes pulse { 50% { opacity:.3; } }
 
 /* controls */
-.btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); padding:6px 12px;
+.btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--surface); padding:5px 11px;
   border-radius:9px; cursor:pointer; font-weight:500; white-space:nowrap; }
 .btn:hover { background:var(--surface2); }
 .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
@@ -55,15 +56,15 @@ input[type=range] { accent-color:var(--accent); width:100%; }
 .seg button[aria-pressed=true] { background:var(--surface); color:var(--text); box-shadow:var(--shadow); }
 
 /* layout */
-main { max-width:1400px; margin:0 auto; padding:16px; }
-.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:16px; }
+main { max-width:1400px; margin:0 auto; padding:12px; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:12px 14px; }
 .card h2 { font-size:15px; margin:0; }
-.card-head { display:flex; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+.card-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
 .muted { color:var(--muted); }
 .small { font-size:13px; }
-.stack > * + * { margin-top:12px; }
+.stack > * + * { margin-top:10px; }
 .row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.field { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; border-bottom:1px solid var(--line); }
+.field { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:5px 0; border-bottom:1px solid var(--line); }
 .field:last-child { border-bottom:0; }
 .field > span:first-child { flex:1; }
 .field .hint { display:block; font-size:12.5px; color:var(--muted); }
@@ -76,11 +77,21 @@ details[open] > summary::before { content:"▾ "; }
 .badge.err { background:var(--err-soft); color:var(--err); }
 
 /* overview */
-.overview { display:grid; grid-template-columns:320px minmax(0, 1fr); gap:16px; align-items:start; }
+.overview { display:grid; grid-template-columns:300px minmax(0, 1fr); gap:12px; align-items:start; }
 @media (max-width: 900px) { .overview { grid-template-columns:1fr; } }
 /* phones: tabs on a second row, so status and Read now stay visible */
 @media (max-width: 640px) {
-  .top { flex-wrap:wrap; gap:8px 10px; padding:8px 12px; }
+  main { padding:8px; }
+  .card { padding:10px; }
+  .overview, .setup, .device, .meters { gap:8px; }
+  .meter .value { font-size:30px; }
+  .top { flex-wrap:wrap; gap:6px 10px; padding:6px 8px; }
+  .canvas-box canvas { max-height:calc(100vh - 220px); }
+  .field:has(input[type=text], input[type=password], input[type=url], select) { flex-wrap:wrap; }
+  .field:has(input[type=text], input[type=password], input[type=url], select) > span:first-child { flex-basis:100%; }
+  .field:has(input[type=text], input[type=password], input[type=url], select) > :last-child { flex:1; width:100%; max-width:none; }
+  .savebar { left:8px; right:8px; transform:none; bottom:8px; }
+  .toast { left:8px; right:8px; bottom:8px; max-width:none; }
   .top .tabs { order:10; width:100%; }
   .top .tabs button { flex:1; }
   .top .brand { display:none; }
@@ -88,28 +99,28 @@ details[open] > summary::before { content:"▾ "; }
   .top .pill { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .device .field select { flex:0 1 190px; min-width:120px; }
 }
-.meters { display:flex; flex-direction:column; gap:16px; }
+.meters { display:flex; flex-direction:column; gap:12px; }
 .meter .name { font-size:13px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
-.meter .value { font-size:40px; font-weight:700; letter-spacing:-.02em; font-variant-numeric:tabular-nums; line-height:1.15; margin:4px 0; }
+.meter .value { font-size:34px; font-weight:700; letter-spacing:-.02em; font-variant-numeric:tabular-nums; line-height:1.15; margin:4px 0; }
 .meter .facts { display:flex; gap:16px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
 .meter .facts b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
 .meter .msg { margin-top:8px; font-size:13.5px; }
 .canvas-box { position:relative; background:#000; border-radius:10px; overflow:hidden; display:flex; justify-content:center; min-height:200px; }
 /* fit into the window: dragging on a picture taller than the window would scroll the page */
-.canvas-box canvas { display:block; max-width:100%; max-height:calc(100vh - 190px); width:auto; height:auto; touch-action:none; }
+.canvas-box canvas { display:block; max-width:100%; max-height:calc(100vh - 160px); width:auto; height:auto; touch-action:none; }
 .canvas-box canvas:focus { outline:none; }
 .canvas-box canvas:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .canvas-box .empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#9ca3af; font-size:14px; text-align:center; padding:20px; }
 
 /* setup */
-.steps { display:flex; gap:6px; margin:0 0 16px; padding:0; list-style:none; overflow-x:auto; }
+.steps { display:flex; gap:6px; margin:0 0 12px; padding:0; list-style:none; overflow-x:auto; }
 .steps button { display:flex; align-items:center; gap:8px; border:1px solid var(--line); background:var(--surface); border-radius:999px;
-  padding:5px 14px 5px 6px; cursor:pointer; white-space:nowrap; font-weight:500; }
+  padding:3px 12px 3px 4px; cursor:pointer; white-space:nowrap; font-weight:500; }
 .steps .n { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--surface2); font-size:12px; font-weight:700; color:var(--muted); }
 .steps .done .n { background:var(--ok-soft); color:var(--ok); }
 .steps button[aria-current=step] { border-color:var(--accent); background:var(--accent-soft); }
 .steps button[aria-current=step] .n { background:var(--accent); color:#fff; }
-.setup { display:grid; grid-template-columns:minmax(0, 1fr) 380px; gap:16px; align-items:start; }
+.setup { display:grid; grid-template-columns:minmax(0, 1fr) 360px; gap:12px; align-items:start; }
 @media (max-width: 1000px) { .setup { grid-template-columns:1fr; } }
 .editor-hint { margin-top:10px; font-size:13px; color:var(--muted); }
 kbd { font:12px ui-monospace, monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 4px; background:var(--surface2); }
@@ -133,7 +144,7 @@ textarea { width:100%; height:220px; font:12px/1.4 ui-monospace, monospace; }
 .switch input::after { content:""; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%; background:#fff; transition:left .15s; }
 .switch input:checked { background:var(--accent); }
 .switch input:checked::after { left:16px; }
-.group { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:16px 0 2px; }
+.group { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:12px 0 2px; }
 .ctl { display:flex; align-items:center; gap:6px; }
 .ctl input[type=range] { width:120px; }
 .ctl output { min-width:34px; text-align:right; font-variant-numeric:tabular-nums; font-size:13px; }
@@ -162,13 +173,22 @@ textarea { width:100%; height:220px; font:12px/1.4 ui-monospace, monospace; }
 body.has-savebar main { padding-bottom:80px; }
 
 /* device page */
-.device { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap:16px; align-items:start; }
-.device input[type=text] { width:170px; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.device input.wide { width:100%; }
+.device { display:flex; flex-direction:column; gap:8px; max-width:820px; margin:0 auto; }
+.device > .card { padding:0; }
+.acc-head { display:flex; align-items:center; gap:8px; width:100%; padding:10px 14px; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; border-radius:var(--radius); }
+.acc-head:hover { background:var(--surface2); }
+.acc-head h2 { font-size:15px; margin:0; }
+.acc-head .sum { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.acc-head::after { content:"▸"; color:var(--muted); transition:transform .15s; }
+.acc-head[aria-expanded=true]::after { transform:rotate(90deg); }
+.acc-body { padding:0 14px 12px; }
+.device input[type=text], .device input[type=url] { width:min(190px, 100%); padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
 .device input.bad { border-color:var(--err); }
 .device select { max-width:240px; }
 .device .kv > span:nth-child(odd) { color:var(--muted); }
 .device .kv > span:nth-child(even) { overflow-wrap:anywhere; }
-hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
+hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
 .progress { height:6px; border-radius:3px; background:var(--surface2); overflow:hidden; }
 .progress > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
 .msg { font-size:13.5px; padding:8px 10px; border-radius:8px; background:var(--surface2); }
@@ -177,7 +197,7 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
 .kv .bad, .kv dd.bad { color:var(--err); font-weight:600; }
 .device input.key { width:100%; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:13px; }
 .msg.info { background:var(--accent-soft); color:var(--text); }
-.device input[type=password] { width:170px; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.device input[type=password] { width:min(190px, 100%); padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
 .nets { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:8px; max-height:220px; overflow:auto; }
 .nets button { display:flex; align-items:center; gap:8px; padding:7px 10px; border:0; border-bottom:1px solid var(--line); background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
 .nets button:last-child { border-bottom:0; }
@@ -189,13 +209,14 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
 </head>
 <body>
 <header class="top">
-  <span class="brand">Meter reader</span>
+  <span class="brand">ai-meter</span>
   <nav class="tabs" role="tablist">
     <button role="tab" data-page="overview" aria-selected="true">Overview</button>
     <button role="tab" data-page="setup" aria-selected="false">Setup</button>
     <button role="tab" data-page="device" aria-selected="false">Device</button>
   </nav>
   <span class="spacer"></span>
+  <label class="switch" title="Dark mode"><input type="checkbox" id="dark"> Dark</label>
   <label class="switch" title="Camera settings, diagnostics and all options"><input type="checkbox" id="expert"> Expert</label>
   <span class="pill" id="pill">connecting…</span>
   <button class="btn primary" id="btnRead" title="Take a picture and read the meter (uses the saved settings)">Read now</button>
@@ -208,7 +229,9 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
     <div class="card">
       <div class="card-head">
         <h2>Last picture</h2>
-        <div class="seg" id="ovSeg"><button aria-pressed="true" data-v="aligned">Aligned</button><button aria-pressed="false" data-v="raw">Camera</button></div>
+        <div class="seg" id="ovSeg"><button aria-pressed="true" data-v="aligned">Aligned</button><button aria-pressed="false" data-v="raw">Camera</button><button aria-pressed="false" data-v="live" title="Live camera picture (low resolution) for adjusting the camera; readings pause meanwhile">Live</button></div>
+        <label class="ctl small muted" id="liveFlashBox" hidden title="Brightness of the flash LED in the live picture">Flash
+          <input type="range" id="liveFlash" min="0" max="100" step="5" value="0"><output id="liveFlashVal">off</output></label>
         <span class="spacer"></span>
         <span class="muted small" id="ovMeta"></span>
       </div>
@@ -232,9 +255,10 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
   <section id="page-device" hidden>
     <div class="device">
       <div class="card stack" id="devWifi" hidden></div>
+      <div class="card stack" id="devNetwork"></div>
+      <div class="card stack" id="devFw"></div>
       <div class="card stack" id="devHa" hidden></div>
       <div class="card stack" id="devModels"></div>
-      <div class="card stack" id="devNetwork"></div>
       <div class="card stack" id="devPerf" hidden></div>
     </div>
   </section>
@@ -521,10 +545,12 @@ function drawMarkers(ctx, s, handles) {
 }
 
 function drawOverview() {
-  const c = $("ovCanvas"), im = S.ovView === "raw" ? S.raw : S.aligned;
+  const c = $("ovCanvas"), im = S.ovView === "live" ? LIVE.img : S.ovView === "raw" ? S.raw : S.aligned;
+  $("ovEmpty").textContent = S.ovView === "live" ? "Starting the live picture…" : "No picture yet. Press Read now.";
   $("ovEmpty").hidden = !!im;
   if (!im) return;
-  c.width = im.naturalWidth; c.height = im.naturalHeight;
+  c.width = im.naturalWidth || im.width; c.height = im.naturalHeight || im.height;
+  c.style.width = S.ovView === "live" ? "min(100%, 960px)" : "";   // the live picture has a low resolution
   const ctx = c.getContext("2d"); ctx.drawImage(im, 0, 0);
   if (S.ovView === "aligned" && S.savedCfg) { const s = canvasScale(c); drawRois(ctx, s, S.status, { values: true, allMeters: true, cfg: S.savedCfg }); }
 }
@@ -711,7 +737,7 @@ function renderOverviewMeta() {
   renderDiag();
   const st = S.status, a = st.alignment || {};
   const ago = S.lastSeen ? Math.round((Date.now() - S.lastSeen) / 1000) : null;
-  $("ovMeta").textContent = [
+  $("ovMeta").textContent = S.ovView === "live" ? `Live · readings paused${LIVE.fps ? ` · ${LIVE.fps.toFixed(1)} pictures/s` : ""}` : [
     st.rounds ? `Reading #${st.rounds}` + (ago !== null ? ` · ${ago < 60 ? ago + " s" : Math.round(ago / 60) + " min"} ago` : "") : "",
     st.duration_ms ? `took ${(st.duration_ms / 1000).toFixed(1)} s` : "",
     a.algorithm && a.algorithm !== "off" ? `shift ${a.dx}, ${a.dy} px · ${(+a.angle).toFixed(2)}°` : "",
@@ -835,18 +861,24 @@ const PANELS = {
   camera: camPanel,
   picture() {
     const c = S.cfg;
-    const setRot = (v) => edit(() => { c.rotation = Math.round(clamp(v, -180, 180) * 10) / 10; rotationChanged(); });
+    // quarter turn the slider is relative to: set with ±90°, otherwise the one nearest to the rotation
+    if (S.rotBase === undefined || Math.abs(c.rotation - S.rotBase) > 50) S.rotBase = clamp(Math.round(c.rotation / 90) * 90, -180, 180);
+    const base = S.rotBase;
+    const setRot = (v, b) => { if (b !== undefined) S.rotBase = b; edit(() => { c.rotation = Math.round(clamp(v, -230, 230) * 10) / 10; rotationChanged(); }); };
+    const quarter = (d) => { const b = ((base + d + 540) % 360) - 180; setRot(b + (c.rotation - base), b); };
     return [
       h("div", { class: "card-head" }, h("h2", {}, "Straighten the picture")),
-      h("p", { class: "muted small" }, "Turn the picture until the digits are level. Use the grid as a guide."),
-      h("div", { class: "row" }, h("input", { type: "range", min: -45, max: 45, step: 0.1, value: clamp(c.rotation, -45, 45), oninput: (e) => { if (S.rotStart === undefined) S.rotStart = c.rotation; c.rotation = +e.target.value; renderReference(); drawEditor(); $("rotVal").value = c.rotation; },
-        onchange: (e) => { if (S.rotStart !== undefined) c.rotation = S.rotStart; S.rotStart = undefined; setRot(+e.target.value); } })),
+      h("p", { class: "muted small" }, "Turn the picture until the digits are level. ±90° turns it in quarter steps, the slider fine-tunes ±50° from there. Use the grid as a guide."),
+      h("div", { class: "row" }, h("span", { class: "muted small", style: "min-width:46px" }, `${base}°`),
+        h("input", { type: "range", min: -50, max: 50, step: 0.1, value: clamp(c.rotation - base, -50, 50), style: "flex:1;width:auto",
+          oninput: (e) => { if (S.rotStart === undefined) S.rotStart = c.rotation; c.rotation = Math.round((base + +e.target.value) * 10) / 10; renderReference(); drawEditor(); $("rotVal").value = c.rotation; },
+          onchange: (e) => { if (S.rotStart !== undefined) c.rotation = S.rotStart; S.rotStart = undefined; setRot(base + +e.target.value); } })),
       h("div", { class: "row" },
-        h("button", { class: "btn small", onclick: () => setRot(c.rotation - 90) }, "↺ 90°"),
+        h("button", { class: "btn small", onclick: () => quarter(-90) }, "↺ 90°"),
         h("button", { class: "btn small", onclick: () => setRot(c.rotation - 0.1) }, "−0.1"),
         h("input", { type: "number", id: "rotVal", step: 0.1, value: c.rotation, onchange: (e) => setRot(+e.target.value || 0) }), "°",
         h("button", { class: "btn small", onclick: () => setRot(c.rotation + 0.1) }, "+0.1"),
-        h("button", { class: "btn small", onclick: () => setRot(c.rotation + 90) }, "↻ 90°")),
+        h("button", { class: "btn small", onclick: () => quarter(90) }, "↻ 90°")),
       h("div", {},
         field("Swap width and height", "For a camera mounted sideways (with ±90°)", check(c, "flip", rotationChanged)),
         field("Smooth rotation", "Better quality, slower", check(c, "antialiasing", rotationChanged)),
@@ -1143,6 +1175,44 @@ function parseIni(text, cfg, refs, warn) {
   }
 }
 
+// ---------------------------------------------------------------- live picture (the device pauses readings while frames are fetched)
+const LIVE = { on: false, img: null, fps: 0 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function liveLoop() {
+  let frames = 0, t1 = Date.now();
+  while (LIVE.on) {
+    const t0 = Date.now();
+    try {
+      const r = await fetch(`${PREFIX}/live.jpg?t=${t0}`, { cache: "no-store" });
+      if (r.ok) {
+        const im = await createImageBitmap(await r.blob());
+        if (!LIVE.on) break;
+        LIVE.img = im; frames++;
+        if (Date.now() - t1 > 2000) { LIVE.fps = frames * 1000 / (Date.now() - t1); frames = 0; t1 = Date.now(); }
+        if (S.page === "overview") renderOverviewMeta();
+      } else await sleep(500);
+    } catch { await sleep(1000); }
+    await sleep(Math.max(0, 30 - (Date.now() - t0)));
+  }
+}
+function setLive(on) {
+  if (LIVE.on === on) return;
+  LIVE.on = on; LIVE.img = null; LIVE.fps = 0;
+  $("liveFlashBox").hidden = !on; $("liveFlash").value = 0; $("liveFlashVal").textContent = "off";
+  if (on) liveLoop(); else api("/live_stop", { json: {} }).catch(() => {});
+}
+// flash brightness: sent while dragging (at most every 150 ms) and when released
+function sendFlash() {
+  const v = +$("liveFlash").value;
+  $("liveFlashVal").textContent = v ? v + " %" : "off";
+  if (sendFlash.busy) { sendFlash.again = true; return; }
+  sendFlash.busy = true;
+  api("/live_flash", { json: { brightness: v } }).catch((err) => toast(err.message, true))
+    .finally(() => setTimeout(() => { sendFlash.busy = false; if (sendFlash.again) { sendFlash.again = false; sendFlash(); } }, 150));
+}
+$("liveFlash").oninput = sendFlash;
+addEventListener("pagehide", () => { if (LIVE.on) navigator.sendBeacon(PREFIX + "/live_stop", ""); });
+
 // ---------------------------------------------------------------- polling
 async function loadImages() {
   const t = Date.now();
@@ -1155,21 +1225,24 @@ async function poll() {
   try {
     S.status = await (await api("/status")).json();
     const p = $("pill"), busy = S.status.busy;
-    p.className = "pill" + (busy ? " busy" : S.status.status === "failed" ? " failed" : "");
-    p.textContent = busy ? S.status.status + "…" : S.status.error ? "Error: " + S.status.error : "Ready";
-    $("btnRead").disabled = busy;
+    p.className = "pill" + (busy || S.status.live ? " busy" : S.status.status === "failed" ? " failed" : "");
+    p.textContent = busy ? S.status.status + "…" : S.status.live ? "Live picture" : S.status.error ? "Error: " + S.status.error : "Ready";
+    $("btnRead").disabled = busy || S.status.live;
     if (S.status.rounds !== S.rounds) {
       if (S.rounds >= 0) S.lastSeen = Date.now();
       S.rounds = S.status.rounds; await loadImages();
     } else if (!drag) renderOverview();
     if (S.page === "setup" && S.step !== "reading" && !drag) renderSteps();
-    if (S.page === "device" && !D.busy && !D.netDirty && Date.now() - (D.at || 0) > 9000) { D.at = Date.now(); loadDevice(); }
+    if (S.page === "device" && !D.busy && !D.netDirty && !D.restarting && Date.now() - (D.at || 0) > 9000) { D.at = Date.now(); loadDevice(); }
   } catch (e) {
     $("pill").className = "pill offline"; $("pill").textContent = "Offline";
   }
   poll.t = setTimeout(poll, document.hidden ? 15000 : S.status && S.status.busy ? 1000 : 3000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) poll();
+  setLive(!document.hidden && S.page === "overview" && S.ovView === "live");
+});
 
 // ---------------------------------------------------------------- models: checked and prepared here, the device only stores them
 const MODEL_OPS = { 0: "ADD", 1: "AVERAGE_POOL_2D", 3: "CONV_2D", 6: "DEQUANTIZE", 9: "FULLY_CONNECTED", 17: "MAX_POOL_2D",
@@ -1361,6 +1434,7 @@ function renderNetwork() {
     h("div", { class: "card-head" }, h("h2", {}, "Network"), h("span", { class: "spacer" }), h("span", { class: "badge " + src[1] }, src[0])),
     h("div", { class: "kv" }, h("span", {}, "Address"), h("span", {}, `${cur.ip} / ${cur.subnet}`), h("span", {}, "Gateway"), h("span", {}, cur.gateway),
       h("span", {}, "DNS"), h("span", {}, (cur.dns || []).join(", ") || "—"), S.expert && [h("span", {}, "Interface"), h("span", {}, `${cur.interface}, link ${cur.link ? "up" : "down"}`)]),
+    D.info.wifi && hostnameFields(),
     D.moved && h("div", { class: "msg warn" }, "The device changes its address now. Continue at ", h("a", { href: `http://${D.moved}${PREFIX}` }, `http://${D.moved}${PREFIX}`)),
     field("Address", null, h("div", { class: "seg" }, [["dhcp", "DHCP"], ["static", "Static"]].map(([v, l]) =>
       h("button", { "aria-pressed": String(n.mode === v), onclick: () => { n.mode = v; D.netDirty = true; D.netErr = checkNet(n); renderDevice(); } }, l)))),
@@ -1474,25 +1548,27 @@ async function saveKey(key) {
     setTimeout(loadDevice, 800);
   } catch (e) { H.keyErr = e.message; renderDevice(); }
 }
+function hostnameFields() {
+  const wi = D.info.wifi, host = wi.hostname;
+  if (H.name === null) H.name = host;
+  const nameOk = !H.name || /^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$/.test(H.name);
+  if (D.restartName) return h("div", { class: "msg info" }, "The device restarts with its new name. Continue at ",
+    h("a", { href: `http://${D.restartName}.local${PREFIX}` }, `http://${D.restartName}.local${PREFIX}`), ".");
+  return [
+    field("Host name", `Address http://${H.name || wi.hostname_default}.local, name in Home Assistant. Empty: ${wi.hostname_default}`,
+      h("input", { type: "text", value: H.name || "", placeholder: wi.hostname_default, spellcheck: "false", autocapitalize: "off", maxlength: 31,
+        class: nameOk ? "" : "bad", title: nameOk ? "" : "Lowercase letters, digits and -",
+        oninput: (e) => { H.name = e.target.value.trim().toLowerCase(); }, onchange: () => renderDevice() })),
+    H.name !== host && h("div", { class: "row" },
+      h("button", { class: "btn primary small", disabled: !nameOk, onclick: saveHostname }, "Save & restart"),
+      h("button", { class: "btn ghost small", onclick: () => { H.name = null; renderDevice(); } }, "Discard"),
+      h("span", { class: "hint muted small" }, "Home Assistant finds the device again under the new name; if not, add it again."))];
+}
 function renderHa() {
   const a = D.info.api, wi = D.info.wifi, host = wi ? wi.hostname : null;
-  if (H.name === null && wi) H.name = host;
-  const nameOk = !H.name || /^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$/.test(H.name);
   return [
     h("div", { class: "card-head" }, h("h2", {}, "Home Assistant"), h("span", { class: "spacer" }),
       h("span", { class: "badge " + (a.has_key ? "ok" : "warn") }, a.has_key ? "encrypted" : "no key")),
-    D.restartName && h("div", { class: "msg info" }, "The device restarts with its new name. Continue at ",
-      h("a", { href: `http://${D.restartName}.local${PREFIX}` }, `http://${D.restartName}.local${PREFIX}`), "."),
-    wi && !D.restartName && [
-      field("Host name", `Address http://${H.name || wi.hostname_default}.local, name in Home Assistant. Empty: ${wi.hostname_default}`,
-        h("input", { type: "text", value: H.name || "", placeholder: wi.hostname_default, spellcheck: "false", autocapitalize: "off", maxlength: 31,
-          class: nameOk ? "" : "bad", title: nameOk ? "" : "Lowercase letters, digits and -",
-          oninput: (e) => { H.name = e.target.value.trim().toLowerCase(); }, onchange: () => renderDevice() })),
-      H.name !== host && h("div", { class: "row" },
-        h("button", { class: "btn primary small", disabled: !nameOk, onclick: saveHostname }, "Save & restart"),
-        h("button", { class: "btn ghost small", onclick: () => { H.name = null; renderDevice(); } }, "Discard"),
-        h("span", { class: "hint muted small" }, "Home Assistant finds the device again under the new name; if not, add it again."))],
-    wi && h("hr", { class: "sep" }),
     h("div", { class: "group" }, "Encryption key (API)"),
     !a.settable ? h("div", { class: "msg" }, a.from_yaml ? "The key is fixed in the YAML (api: encryption: key). Remove it there to manage the key here."
       : "Encryption is not enabled in the firmware (api: encryption: {}).") : [
@@ -1535,6 +1611,125 @@ function renderPerf() {
     h("div", { class: "hint muted small" }, "The PSRAM and flash clocks are set when the firmware is built (YAML: psram: speed, esp32: flash_frequency); 80 MHz is the maximum, 40 MHz the stable choice."),
   ];
 }
+// ---------------------------------------------------------------- firmware: version, update, restart
+// The browser downloads the update (GitHub serves release files without CORS, so the release build mirrors them to the
+// branch "firmware") and uploads it to the OTA endpoint of the ESPHome web server.
+const UPD_URL = "https://raw.githubusercontent.com/ueni/AI-Meter/firmware/manifest.json";
+const U = { url: localStorage.getItem("aiote.updUrl") || UPD_URL, auto: localStorage.getItem("aiote.updAuto") === "1",
+  avail: null, err: "", msg: "", progress: -1, confirmRestart: false };
+const semver = (v) => (/^v?(\d+)\.(\d+)\.(\d+)/.exec(v || "") || []).slice(1).map(Number);
+function newer(a, b) {   // a newer than b; a build without a version number ("dev") counts as older
+  const x = semver(a), y = semver(b);
+  if (x.length < 3) return false;
+  if (y.length < 3) return true;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+async function checkUpdate() {
+  U.err = "";
+  try {
+    const r = await fetch(U.url, { cache: "no-store" });
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    const m = await r.json(), b = (m.builds || []).find((x) => /^esp32$/i.test(x.chipFamily || "")) || (m.builds || [])[0];
+    if (!m.version || !b || !b.ota || !b.ota.path) throw new Error("not a firmware manifest");
+    U.avail = { version: m.version, url: new URL(b.ota.path, r.url).href, notes: b.ota.release_url || "" };
+  } catch (e) { U.avail = null; U.err = "Update check failed: " + e.message; }
+  localStorage.setItem("aiote.updChecked", String(Date.now()));
+  renderDevice();
+}
+async function installUpdate(src, name) {
+  if (U.progress >= 0) return;
+  U.err = ""; U.msg = "Downloading…"; U.progress = 0; renderDevice();
+  try {
+    let buf;
+    if (typeof src === "string") { const r = await fetch(src, { cache: "no-store" }); if (!r.ok) throw new Error(`Download: ${r.status} ${r.statusText}`); buf = await r.arrayBuffer(); }
+    else buf = await src.arrayBuffer();
+    const b = new Uint8Array(buf);
+    if (b[0] !== 0xe9) throw new Error("This is not an ESP32 firmware file");
+    if (b.length > 0x8002 && b[0x8000] === 0xaa && b[0x8001] === 0x50) throw new Error("This is a factory image (first flash over USB). Choose the .ota.bin file.");
+    U.msg = "Installing…";
+    await new Promise((res, rej) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", "/update");
+      x.upload.onprogress = (e) => { if (e.total) { U.progress = e.loaded / e.total; renderDevice(); } };
+      x.onload = () => (/success/i.test(x.responseText) ? res() : rej(new Error(x.responseText || "Update failed")));
+      x.onerror = () => rej(new Error("Connection lost during the upload"));
+      const f = new FormData(); f.append("update", new Blob([buf]), name || "firmware.ota.bin"); x.send(f);
+    });
+    U.msg = ""; U.avail = null; waitRestart("Update installed. The device restarts…");
+  } catch (e) { U.err = e.message; U.msg = ""; }
+  U.progress = -1; renderDevice();
+}
+function waitRestart(msg) {
+  D.restarting = msg; renderDevice();
+  const t0 = Date.now();
+  const tick = async () => {
+    if (Date.now() - t0 > 6000) {
+      try { await api("/status"); D.restarting = null; toast("The device is back"); loadDevice(); return; } catch {}
+    }
+    if (Date.now() - t0 > 180000) { D.restarting = null; toast("The device does not answer. Check its power and WiFi.", true); renderDevice(); return; }
+    setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 3000);
+}
+async function restartDevice() {
+  U.confirmRestart = false;
+  try { await api("/restart", { json: {} }); waitRestart("The device restarts…"); } catch (e) { toast(e.message, true); }
+}
+// automatic updates: checked by this browser at most every 6 h while a page is open; only release builds are replaced
+async function autoUpdate(info) {
+  if (!U.auto || !info.firmware || semver(info.firmware.version).length < 3) return;
+  if (Date.now() - +(localStorage.getItem("aiote.updChecked") || 0) < 6 * 3600e3) return;
+  await checkUpdate();
+  if (U.avail && newer(U.avail.version, info.firmware.version)) { toast(`Installing update ${U.avail.version}…`); installUpdate(U.avail.url); }
+}
+setInterval(() => D.info && autoUpdate(D.info), 3600e3);
+function renderFw() {
+  const f = D.info.firmware || {}, a = U.avail, up = a && newer(a.version, f.version);
+  return [
+    h("div", { class: "card-head" }, h("h2", {}, "Firmware"), h("span", { class: "spacer" }), h("span", { class: "badge " + (up ? "warn" : "") }, f.version || "—")),
+    h("div", { class: "kv" }, h("span", {}, "Version"), h("span", {}, f.version || "—"), h("span", {}, "Built"), h("span", {}, f.built || "—"),
+      S.expert && [h("span", {}, "ESPHome"), h("span", {}, f.esphome || "—")]),
+    D.restarting && h("div", { class: "msg info" }, D.restarting),
+    field("Update source", "Manifest of the releases (ESPHome format)", h("input", { type: "url", class: "wide", value: U.url, spellcheck: "false",
+      onchange: (e) => { U.url = e.target.value.trim() || UPD_URL; U.avail = null; localStorage.setItem("aiote.updUrl", U.url); renderDevice(); } })),
+    field("Install updates automatically", "Checked by this browser while a page is open, at most every 6 hours",
+      h("input", { type: "checkbox", checked: U.auto, onchange: (e) => { U.auto = e.target.checked; localStorage.setItem("aiote.updAuto", U.auto ? "1" : "0"); if (U.auto) { localStorage.removeItem("aiote.updChecked"); autoUpdate(D.info); } } })),
+    h("div", { class: "row" },
+      h("button", { class: "btn small", disabled: U.progress >= 0, onclick: checkUpdate }, "Check for update"),
+      a && (up ? h("button", { class: "btn primary small", disabled: U.progress >= 0, onclick: () => installUpdate(a.url) }, `Install ${a.version}`)
+        : h("span", { class: "muted small" }, `Up to date (latest ${a.version})`)),
+      a && a.notes && h("a", { class: "small", href: a.notes, target: "_blank", rel: "noopener" }, "Release notes"),
+      h("button", { class: "btn ghost small", disabled: U.progress >= 0, onclick: () => pickFiles(".bin", false, (fl) => installUpdate(fl[0], fl[0].name)) }, "Install file…")),
+    U.progress >= 0 && [h("div", { class: "progress" }, h("div", { style: `width:${Math.round(U.progress * 100)}%` })), h("div", { class: "muted small" }, `${U.msg} ${Math.round(U.progress * 100)} %`)],
+    U.err && h("div", { class: "msg err" }, U.err),
+    h("hr", { class: "sep" }),
+    h("div", { class: "row" },
+      h("button", { class: "btn small", disabled: !!D.restarting, onclick: () => { if (U.confirmRestart) restartDevice(); else { U.confirmRestart = true; renderDevice(); setTimeout(() => { U.confirmRestart = false; renderDevice(); }, 5000); } } },
+        U.confirmRestart ? "Click again to restart" : "Restart device"),
+      h("span", { class: "muted small" }, "The device is offline for about 15 seconds.")),
+  ];
+}
+// Device page: every card is a section that opens and closes (state kept in this browser)
+const OPEN = new Set(JSON.parse(localStorage.getItem("aiote.devOpen") || "[]"));
+const SUMMARY = {
+  devWifi: () => { const w = D.info.wifi; return w.connected ? `${w.ssid} · ${signal(w.rssi)[1]}` : w.mode === "access_point" ? `access point ${w.ap_ssid}` : "connecting…"; },
+  devNetwork: () => [D.info.wifi && D.info.wifi.hostname, D.info.network.current.ip].filter(Boolean).join(" · "),
+  devFw: () => (U.avail && newer(U.avail.version, (D.info.firmware || {}).version) ? `update ${U.avail.version} available` : ""),
+  devHa: () => "",
+  devModels: () => ["digit", "analog"].map((k) => { const m = D.info.models[k] || {}; return m.uploaded && m.active === "uploaded" ? m.uploaded.name : m.builtin ? m.builtin.name : "—"; }).join(" · "),
+  devPerf: () => "",
+};
+function section(id, items) {
+  const box = $(id), [head, ...rest] = items.flat(Infinity).filter(Boolean), open = OPEN.has(id);
+  // the first card head becomes the button; its badge stays visible when closed
+  const title = head.querySelector("h2"), badges = [...head.querySelectorAll(".badge")], sum = SUMMARY[id] && SUMMARY[id]();
+  const btn = h("button", { type: "button", class: "acc-head", "aria-expanded": String(open), onclick: () => {
+    OPEN.has(id) ? OPEN.delete(id) : OPEN.add(id); localStorage.setItem("aiote.devOpen", JSON.stringify([...OPEN])); renderDevice();
+  } }, title, sum && h("span", { class: "sum" }, sum), h("span", { class: "spacer" }), badges);
+  const extra = [...head.children].filter((c) => c !== title && !badges.includes(c) && !c.classList.contains("spacer"));
+  box.replaceChildren(btn, open ? h("div", { class: "acc-body stack" }, extra.length ? h("div", { class: "row" }, extra) : null, rest) : "");
+}
 function renderDevice() {
   if (S.page !== "device") return;
   if (!D.info) { $("devModels").replaceChildren(h("div", { class: "muted" }, "Loading…")); $("devNetwork").replaceChildren(); return; }
@@ -1542,14 +1737,17 @@ function renderDevice() {
   const a = document.activeElement;
   if (a && a.tagName === "INPUT" && (a.type === "text" || a.type === "password") && a.id !== "haKey" &&
       ($("devNetwork").contains(a) || $("devWifi").contains(a) || $("devHa").contains(a))) return;
+  // first setup over the access point: the WiFi section is open
+  if (D.info.wifi && D.info.wifi.mode === "access_point" && !renderDevice.ap) { renderDevice.ap = true; OPEN.add("devWifi"); }
   $("devWifi").hidden = !D.info.wifi;
-  if (D.info.wifi) $("devWifi").replaceChildren(...renderWifi().flat(Infinity).filter(Boolean));
-  $("devModels").replaceChildren(...renderModels().flat(Infinity).filter(Boolean));
+  if (D.info.wifi) section("devWifi", renderWifi());
+  section("devModels", renderModels());
+  if (!(a && $("devFw").contains(a) && a.type === "url")) section("devFw", renderFw());
   $("devHa").hidden = !D.info.api;
-  if (D.info.api && !(a && a.id === "haKey")) $("devHa").replaceChildren(...renderHa().flat(Infinity).filter(Boolean));
+  if (D.info.api && !(a && a.id === "haKey")) section("devHa", renderHa());
   $("devPerf").hidden = !D.info.performance;
-  if (D.info.performance) $("devPerf").replaceChildren(...renderPerf().flat(Infinity).filter(Boolean));
-  $("devNetwork").replaceChildren(...renderNetwork().flat(Infinity).filter(Boolean));
+  if (D.info.performance) section("devPerf", renderPerf());
+  section("devNetwork", renderNetwork());
 }
 
 // ---------------------------------------------------------------- wiring
@@ -1557,16 +1755,20 @@ document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
   S.page = b.dataset.page; S.sel = null;
   document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
   for (const pg of ["overview", "setup", "device"]) $("page-" + pg).hidden = S.page !== pg;
+  setLive(S.page === "overview" && S.ovView === "live");
   if (S.page === "device") { D.net = D.netDirty ? D.net : null; loadDevice(); }
   renderAll();
 });
 $("ovSeg").querySelectorAll("button").forEach((b) => b.onclick = () => {
-  S.ovView = b.dataset.v; $("ovSeg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); drawOverview();
+  S.ovView = b.dataset.v; $("ovSeg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  setLive(S.ovView === "live"); renderOverviewMeta();
 });
 $("btnRead").onclick = async () => {
   try { await api("/trigger", { json: {} }); $("btnRead").disabled = true; setTimeout(poll, 300); }
   catch (e) { toast(e.message, true); }
 };
+$("dark").checked = document.documentElement.dataset.theme === "dark";
+$("dark").onchange = (e) => { const t = e.target.checked ? "dark" : "light"; document.documentElement.dataset.theme = t; localStorage.setItem("aiote.theme", t); drawOverview(); };
 $("expert").checked = S.expert;
 $("expert").onchange = (e) => {
   S.expert = e.target.checked; localStorage.setItem("aiote.expert", S.expert ? "1" : "0");
@@ -1585,6 +1787,7 @@ window.addEventListener("beforeunload", (e) => { if (S.dirty) { e.preventDefault
 loadFromDevice().then(() => { renderAll(); poll(); }).catch((e) => { toast("Cannot reach the device: " + e.message, true); poll(); });
 // First setup over the access point: straight to the WiFi settings
 api("/device").then((r) => r.json()).then((info) => {
+  autoUpdate(info);
   if (info.wifi && info.wifi.mode === "access_point" && S.page !== "device") document.querySelector('.tabs button[data-page="device"]').click();
 }).catch(() => {});
 </script>

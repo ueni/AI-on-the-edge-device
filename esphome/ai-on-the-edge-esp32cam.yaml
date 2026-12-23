@@ -3,19 +3,23 @@
 # Build:   esphome run ai-on-the-edge-esp32cam.yaml
 # Setup:   open http://<device>/aiote to configure rotation, alignment markers and ROIs.
 substitutions:
-  name: watermeter
-  friendly_name: Water meter
+  name: ai-meter             # host name: ai-meter-<mac> (hostname below, changeable in the web interface)
+  friendly_name: AI Meter
+  version: dev               # set by the release build (esphome -s version v1.2.3 ...)
 
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
+  project:
+    name: ueni.ai-meter
+    version: ${version}
 
 external_components:
   - source:
       type: local
       path: components
   # Without a checkout of this repository:
-  # - source: github://jomjol/AI-on-the-edge-device@ESPHome
+  # - source: github://ueni/AI-Meter@ESPHome
   #   components: [ai_on_the_edge]
 
 esp32:
@@ -59,7 +63,7 @@ ota:
     password: !secret ota_password
 
 # WiFi is set up in the web interface: without a network the device opens the access point
-# "esphome-meter-<mac>" (ap_ssid below); connect to it and the setup page opens (otherwise
+# "ai-meter-<mac>" (ap_ssid below); connect to it and the setup page opens (otherwise
 # http://192.168.4.1/aiote). The access point also comes back when the network is not reachable.
 wifi:
   # Optional: a network built into the firmware (the one set in the web interface takes precedence)
@@ -121,6 +125,7 @@ esp32_camera:
   pixel_clock_pin: GPIO22
   power_down_pin: GPIO32
   resolution: 640x480       # the ROIs are defined for this resolution
+  max_framerate: 25fps      # live picture in the web interface (320x240 while it runs)
   jpeg_quality: 10
   vertical_flip: false
   horizontal_mirror: false
@@ -139,8 +144,10 @@ ai_on_the_edge:
   # Models uploaded in the web interface (Device) replace the built-in ones below.
   # flash: "models" partition (see esp32: partitions), or sd_card: SD card slot (1-bit mode)
   model_storage: flash
-  # Access point for the first WiFi setup ({mac}: last 3 bytes of the MAC address)
-  ap_ssid: "esphome-meter-{mac}"
+  # Access point for the first WiFi setup and default host name ({name}: name above, {mac}: last
+  # 3 bytes of the MAC address)
+  ap_ssid: "{name}-{mac}"
+  hostname: "{name}-{mac}"
   # Defaults of the network settings in the web interface: DHCP, and this address
   # when no DHCP server answers within 20 s
   network:

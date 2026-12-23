@@ -40,10 +40,10 @@ esphome run ai-on-the-edge-esp32cam.yaml
 ```
 
 **First setup:** without a WiFi network the device opens the access point
-`esphome-meter-<mac>` (last 6 hex digits of the MAC address, open). Join it with a phone or
+`ai-meter-<mac>` (last 6 hex digits of the MAC address, open). Join it with a phone or
 laptop: the setup page opens by itself (otherwise `http://192.168.4.1/aiote`) on *Device › WiFi*.
 Choose the network, enter the password and save; the device restarts and joins it, and is then
-at `http://<name>.local/aiote`. When the network cannot be reached, the access point comes back
+at `http://ai-meter-<mac>.local/aiote` (host name changeable in *Device › Network*). When the network cannot be reached, the access point comes back
 after about a minute.
 
 The models in `digit_model` / `analog_model` are built into the firmware. Other models can be
@@ -73,9 +73,11 @@ ai_on_the_edge:
   # Models uploaded in the web interface: flash ("models" partition, needs the partition table
   # above), sd_card (SD card slot, 1-bit mode) or none. Built-in models are optional with storage.
   model_storage: flash
-  # Access point for the first WiFi setup ({mac}: last 3 bytes of the MAC address, max. 32 chars);
-  # needs wifi: ap: (password optional) and captive_portal: for the network scan and DNS
-  ap_ssid: "esphome-meter-{mac}"
+  # Access point for the first WiFi setup (max. 32 chars) and default host name (max. 31 chars,
+  # changeable in the web interface); {name}: esphome: name, {mac}: last 3 bytes of the MAC address.
+  # The access point needs wifi: ap: (password optional) and captive_portal: (network scan, DNS)
+  ap_ssid: "{name}-{mac}"
+  hostname: "{name}-{mac}"
   # Defaults of the network settings in the web interface (Device), used until changed there
   network:
     mode: dhcp               # or static
@@ -157,12 +159,16 @@ firmware updates. The page follows the light/dark setting of the browser and wor
 **Overview** shows each meter (value, raw reading, rate, rejection reason) and the last
 picture with the result of every box. *Correct the value* sets the previous value.
 **Read now** takes a picture and reads the meter with the saved settings.
+**Live** shows the camera picture continuously (320x240, up to about 25 pictures/s) for
+adjusting the camera; the **Flash** slider sets the brightness of the LED meanwhile. Readings pause while it runs and
+continue when the view is left. **Dark** switches the dark mode (default: the system setting).
 
 **Setup** is a guided sequence; all changes are a draft until **Save & read** (bottom bar,
 <kbd>Ctrl</kbd>+<kbd>S</kbd>), which stores them and starts a reading. **Undo** (<kbd>Ctrl</kbd>+<kbd>Z</kbd>)
 and **Discard** work on the draft.
 
-1. **Picture**: straighten the picture (slider, ±0.1°, ±90°, grid). The rotation is previewed
+1. **Picture**: straighten the picture: ±90° turns it in quarter steps, the slider fine-tunes
+   ±50° around that, ±0.1° and the number field for the last bit; a grid helps. The rotation is previewed
    in the browser on the camera picture, exactly as the firmware applies it.
 2. **Markers**: select a slot and drag a box (max. 128×128) around a distinctive feature; a
    marker can be moved and resized. The browser rates each marker (contrast, similar spots
@@ -196,7 +202,8 @@ placed in the frame the firmware uses.
 
 ![Device](docs/images/device.jpg)
 
-**Device**:
+**Device**: sections that open with a click (the state is kept in the browser); closed, they show
+a summary (network, address, version, models).
 
 * **WiFi**: connection state and signal, the networks nearby (from the last scan; a click takes
   the name), network name, password (never sent back to the browser; empty keeps the stored one
@@ -205,8 +212,18 @@ placed in the frame the firmware uses.
   ESPHome's captive portal stores it and restarts the device. On the access point every page leads
   to this setup, also the captive portal check of phones. A network in the YAML (`wifi: ssid:`)
   is used only while none is set here.
-* **Home Assistant**: host name (address `<name>.local`, name in Home Assistant; empty: the
-  name from the YAML; the device restarts) and the encryption key of the API. *Generate key*
+* **Network**: host name (address `<name>.local`, name in Home Assistant; default
+  `ai-meter-<mac>`; the device restarts), address (DHCP or static, fixed address without DHCP),
+  DNS and NTP servers.
+* **Firmware**: version and build time; *Restart device*; updates. *Install file…* installs an
+  `.ota.bin` (a factory image is refused). *Check for update* reads the manifest at *Update source*
+  (default: the branch `firmware` of this repository, written by the release workflow, because
+  GitHub serves release files without CORS) and offers *Install <version>*; the browser downloads
+  the file and uploads it to the OTA endpoint of the ESPHome web server (`POST /update`).
+  *Install updates automatically* lets this browser check at most every 6 hours while a page is
+  open and install newer releases (development builds are never replaced). Note: like the
+  ESPHome web server itself, `/update` has no password; set `web_server: auth:` to protect it.
+* **Home Assistant**: the encryption key of the API. *Generate key*
   creates a random key in the browser (or paste an existing one), *Store on device* saves it; the
   device never shows it again, so copy it into Home Assistant (*Settings › Devices & services ›
   ESPHome*, add or reconfigure the device). *Remove key* goes back to connections without a key.
@@ -306,6 +323,10 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 | GET | `/aiote/raw.jpg` | Last image from the camera |
 | GET/POST | `/aiote/marker0`, `/aiote/marker1` | Marker: `uint16 x, y, w, h` (little endian) + RGB data |
 | POST | `/aiote/trigger` | Take a reading |
+| GET | `/aiote/live.jpg` | Live picture (320x240): each request keeps the live view on for 10 s; readings pause meanwhile. 503 until the first frame |
+| POST | `/aiote/live_flash`, `/aiote/live_stop` | `{"brightness": 0..100}`: flash in the live view (%, 0: off); end the live view |
+| POST | `/aiote/restart` | Restart the device |
+| POST | `/update` | Firmware update (multipart, ESPHome web server OTA) |
 | POST | `/aiote/previous_value` | `{"number": "main", "value": 123.4}` |
 
 JSON bodies are limited to 64 kB; models are streamed. While a reading runs, a model upload
@@ -403,7 +424,7 @@ flash that build before debugging. USB devices must be passed into the container
 
 * The settings come from the web interface (NVS) instead of `config.ini`; the models are built
   into the firmware or uploaded in the web interface (flash partition or SD card).
-* WiFi is set up in the web interface over the access point `esphome-meter-<mac>` instead of
+* WiFi is set up in the web interface over the access point `ai-meter-<mac>` instead of
   `wlan.ini` on the SD card.
 * Uncovered image areas after rotation are black (as in upstream fix #4169).
 * `CheckDigitIncreaseConsistency` is only applied with a valid previous value. The original

@@ -386,6 +386,21 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   SemaphoreHandle_t data_mutex_{nullptr};
   SharedJpeg raw_jpeg_;      ///< last camera image
   SharedJpeg aligned_jpeg_;  ///< last aligned image (from fmt2jpg)
+  SharedJpeg live_jpeg_;     ///< last frame of the live view
+
+  // Live view: frames without capture delay, flash on, no readings. Kept running while the web
+  // page fetches frames (live_until_, set by the web server task).
+  std::atomic<uint32_t> live_until_{0};
+  bool live_on_{false};
+  bool live_pending_{false};
+  std::atomic<uint8_t> live_flash_{0};  ///< flash brightness in the live view (%, 0: off)
+  uint8_t live_flash_on_{0};
+  int live_framesize_{-1};  ///< resolution before the live view (restored afterwards)
+  uint32_t live_request_time_{0};
+  bool live_active_() const { return this->live_on_ || (int32_t) (this->live_until_.load() - millis()) > 0; }
+  void live_loop_();
+  std::atomic<bool> restart_pending_{false};
+  bool store_jpeg_(SharedJpeg &dst, const uint8_t *data, size_t len);
   std::string status_json_;
   std::string pending_config_;
   bool has_pending_config_{false};

@@ -65,6 +65,6 @@ jobs:
         with:
           name: firmware-${{ github.sha }}
           path: |
-            .build/watermeter/build/firmware.factory.bin
-            .build/watermeter/build/firmware.ota.bin
+            .build/ai-meter/build/firmware.factory.bin
+            .build/ai-meter/build/firmware.ota.bin
           retention-days: 14

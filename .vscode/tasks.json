@@ -47,7 +47,7 @@
       "label": "USB: flash factory image (safe speed)",
       "detail": "esptool at 115200 baud: bootloader, partition table and app; needed once for the new partition table",
       "type": "shell",
-      "command": "PORT=$(tools/serial-port.sh) && python3 -m esptool --chip esp32 --port \"$PORT\" --baud 115200 write-flash 0x0 \"../.build/watermeter/build/firmware.factory.bin\"",
+      "command": "PORT=$(tools/serial-port.sh) && python3 -m esptool --chip esp32 --port \"$PORT\" --baud 115200 write-flash 0x0 \"../.build/ai-meter/build/firmware.factory.bin\"",
       "problemMatcher": []
     },
     {
@@ -112,7 +112,7 @@
       "label": "JTAG: flash firmware",
       "detail": "Writes the last build (factory image) over JTAG and resets",
       "type": "shell",
-      "command": "openocd -f ${input:jtagBoard} -c \"program_esp ../.build/watermeter/build/firmware.factory.bin 0x0 verify reset exit\"",
+      "command": "openocd -f ${input:jtagBoard} -c \"program_esp ../.build/ai-meter/build/firmware.factory.bin 0x0 verify reset exit\"",
       "problemMatcher": []
     },
     {
@@ -196,8 +196,8 @@
     {
       "id": "otaHost",
       "type": "promptString",
-      "description": "Host name or IP address of the device",
-      "default": "watermeter.local"
+      "description": "Host name (ai-meter-<last 6 hex digits of the MAC>.local, see Device > Network) or IP address of the device",
+      "default": ""
     },
     {
       "id": "jtagBoard",

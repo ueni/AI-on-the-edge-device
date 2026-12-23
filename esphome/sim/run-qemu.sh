@@ -11,7 +11,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CONFIG="$HERE/ai-on-the-edge-qemu.yaml"
-NAME="aiote-qemu"
+NAME="ai-meter-qemu"
 HTTP_PORT="${HTTP_PORT:-8080}"
 GDB_PORT="${GDB_PORT:-1234}"
 STATE_DIR="$HERE/.qemu"

@@ -6,8 +6,8 @@
 #
 # Not meant for real devices.
 esphome:
-  name: aiote-qemu
-  friendly_name: AI-on-the-edge (QEMU)
+  name: ai-meter-qemu
+  friendly_name: AI Meter (QEMU)
 
 external_components:
   - source:
@@ -42,6 +42,10 @@ ethernet:
 web_server:
   port: 80
   version: 3
+
+# Firmware update in the web interface (Device > Firmware)
+ota:
+  - platform: web_server
 
 # QEMU user networking forwards NTP to the host's network
 time:

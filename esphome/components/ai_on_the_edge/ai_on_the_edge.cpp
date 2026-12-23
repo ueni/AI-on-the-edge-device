@@ -693,6 +693,10 @@ void AiOnTheEdge::dump_config() {
 void AiOnTheEdge::update() {
   if (this->is_failed())
     return;
+  if (this->live_active_()) {
+    ESP_LOGD(TAG, "Live view, reading paused");
+    return;
+  }
   FlowState idle = FlowState::IDLE;
   if (!this->state_.compare_exchange_strong(idle, FlowState::WAITING_FOR_IMAGE)) {
     if (idle == FlowState::UPDATING_MODEL) {
@@ -713,29 +717,40 @@ void AiOnTheEdge::update() {
   this->camera_->request_image(camera::WEB_REQUESTER);
 }
 
+// Copies a JPEG into dst (PSRAM); caller holds data_mutex_
+bool AiOnTheEdge::store_jpeg_(SharedJpeg &dst, const uint8_t *data, size_t len) {
+  // A buffer still referenced by a web request that is sending it is left alone: take a new one
+  if (dst.data == nullptr || dst.capacity < len || dst.data.use_count() > 1) {
+    dst.data.reset();
+    const size_t cap = len + 16 * 1024;
+    auto *buf = (uint8_t *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    dst.data = std::shared_ptr<uint8_t>(buf, [](uint8_t *p) { heap_caps_free(p); });
+    dst.capacity = buf != nullptr ? cap : 0;
+    dst.len = 0;
+  }
+  if (dst.data == nullptr)
+    return false;
+  memcpy(dst.data.get(), data, len);
+  dst.len = len;
+  return true;
+}
+
 void AiOnTheEdge::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
+  if (this->live_on_ && image->was_requested_by(camera::IDLE)) {
+    Lock lock(this->data_mutex_);
+    this->store_jpeg_(this->live_jpeg_, image->get_data_buffer(), image->get_data_length());
+    this->live_pending_ = false;
+    return;
+  }
   if (this->state_.load() != FlowState::WAITING_FOR_IMAGE || !image->was_requested_by(camera::WEB_REQUESTER))
     return;
-  const size_t len = image->get_data_length();
   {
     Lock lock(this->data_mutex_);
-    SharedJpeg &raw = this->raw_jpeg_;
-    // A buffer still referenced by a web request that is sending it is left alone: take a new one
-    if (raw.data == nullptr || raw.capacity < len || raw.data.use_count() > 1) {
-      raw.data.reset();
-      const size_t cap = len + 16 * 1024;
-      auto *buf = (uint8_t *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-      raw.data = std::shared_ptr<uint8_t>(buf, [](uint8_t *p) { heap_caps_free(p); });
-      raw.capacity = buf != nullptr ? cap : 0;
-      raw.len = 0;
-    }
-    if (raw.data == nullptr) {
+    if (!this->store_jpeg_(this->raw_jpeg_, image->get_data_buffer(), image->get_data_length())) {
       this->error_ = "out of memory";
       this->state_ = FlowState::FAILED;
       return;
     }
-    memcpy(raw.data.get(), image->get_data_buffer(), len);
-    raw.len = len;
   }
   this->start_time_ = millis();
   this->times_ = StageTimes();
@@ -744,8 +759,64 @@ void AiOnTheEdge::on_camera_image(const std::shared_ptr<camera::CameraImage> &im
   xTaskNotifyGive(this->task_);
 }
 
+// Live view in the main loop: flash on while it runs, one frame requested after the other
+void AiOnTheEdge::live_loop_() {
+  const bool want = (int32_t) (this->live_until_.load() - millis()) > 0;
+  if (want != this->live_on_) {
+    if (want && this->state_.load() != FlowState::IDLE)
+      return;  // starts after the running reading
+    this->live_on_ = want;
+    this->live_pending_ = false;
+    ESP_LOGI(TAG, want ? "Live view on, readings paused" : "Live view off");
+#ifdef AIOTE_ESP32_CAMERA
+    // low resolution for a high frame rate; the reading resolution comes back afterwards
+    if (this->camera_settings_supported_()) {
+      sensor_t *s = esp_camera_sensor_get();
+      if (want) {
+        this->live_framesize_ = s->status.framesize;
+        s->set_framesize(s, FRAMESIZE_QVGA);
+      } else if (this->live_framesize_ >= 0) {
+        s->set_framesize(s, (framesize_t) this->live_framesize_);
+        this->live_framesize_ = -1;
+      }
+    }
+#endif
+    if (!want) {
+      this->live_flash_ = 0;
+      Lock lock(this->data_mutex_);
+      this->live_jpeg_ = SharedJpeg();  // released once no request sends it any more
+    }
+    this->status_dirty_ = true;
+  }
+#ifdef AIOTE_FLASH_LIGHT
+  // flash in the live view: brightness set in the web interface
+  const uint8_t flash = this->live_on_ ? this->live_flash_.load() : 0;
+  if (flash != this->live_flash_on_ && this->flash_light_ != nullptr) {
+    if ((flash != 0) != (this->live_flash_on_ != 0))
+      this->limit_tx_power_(flash != 0);
+    this->live_flash_on_ = flash;
+    this->status_dirty_ = true;
+    auto call = flash ? this->flash_light_->turn_on() : this->flash_light_->turn_off();
+    if (flash)
+      call.set_brightness(flash / 100.0f);
+    call.set_transition_length(0);
+    call.perform();
+  }
+#endif
+  if (this->live_on_ && (!this->live_pending_ || millis() - this->live_request_time_ > 3000)) {
+    this->live_pending_ = true;
+    this->live_request_time_ = millis();
+    this->camera_->request_image(camera::IDLE);  // the idle requester skips the capture delay
+  }
+}
+
 void AiOnTheEdge::loop() {
   this->network_.loop();
+  this->live_loop_();
+  if (this->restart_pending_.exchange(false)) {
+    ESP_LOGI(TAG, "Restart requested in the web interface");
+    this->set_timeout(500, []() { App.safe_reboot(); });
+  }
 #ifdef AIOTE_API_KEY
   // Encryption key for Home Assistant from the web interface (stored by the API server in flash)
   if (this->has_pending_api_key_) {
@@ -1230,6 +1301,8 @@ void AiOnTheEdge::update_status_json_() {
   JsonDocument doc;
   doc["status"] = this->status_.load();
   doc["busy"] = this->state_.load() != FlowState::IDLE;
+  doc["live"] = this->live_on_;
+  doc["live_flash"] = this->live_flash_on_;
   doc["rounds"] = this->rounds_;
   doc["interval_s"] = this->get_update_interval() / 1000;
   doc["interval_default_s"] = this->yaml_interval_ms_ / 1000;
@@ -1529,6 +1602,18 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
   }
   this->performance_json_(doc["performance"].to<JsonObject>());
   {
+    JsonObject fw = doc["firmware"].to<JsonObject>();
+#ifdef ESPHOME_PROJECT_VERSION
+    fw["version"] = ESPHOME_PROJECT_VERSION;
+#else
+    fw["version"] = "dev";
+#endif
+    fw["esphome"] = ESPHOME_VERSION;
+    char built[Application::BUILD_TIME_STR_SIZE];
+    App.get_build_time_string(built);
+    fw["built"] = built;
+  }
+  {
     JsonObject api = doc["api"].to<JsonObject>();
 #ifdef USE_API_NOISE
     // Unprovisioned devices use the well-known all-zeros key: that is no key
@@ -1659,6 +1744,23 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
       this->send_jpeg_(request, false);
     } else if (strcmp(route, "/raw.jpg") == 0) {
       this->send_jpeg_(request, true);
+    } else if (strcmp(route, "/live.jpg") == 0) {
+      // every request keeps the live view running for 10 s
+      this->live_until_ = millis() + 10000;
+      std::shared_ptr<uint8_t> data;
+      size_t len;
+      {
+        Lock lock(this->data_mutex_);
+        data = this->live_jpeg_.data;
+        len = this->live_jpeg_.len;
+      }
+      if (data == nullptr || len == 0) {
+        request->send(503, "text/plain", "Live view starting");
+        return;
+      }
+      auto *response = request->beginResponse(200, "image/jpeg", data.get(), len);
+      response->addHeader("Cache-Control", "no-store");
+      request->send(response);
     } else if (strcmp(route, "/marker0") == 0 || strcmp(route, "/marker1") == 0) {
       int i = route[7] - '0';
       // binary: header + RGB data (rendered by the web page). Copied in PSRAM under the lock, sent
@@ -1816,6 +1918,17 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
     }
     const uint8_t blob[2] = {(uint8_t) (mhz & 0xff), (uint8_t) (mhz >> 8)};
     this->store_blob_("cpu", blob, sizeof(blob));
+    request->send(200, "application/json", "{\"ok\":true}");
+  } else if (strcmp(route, "/restart") == 0) {
+    this->restart_pending_ = true;
+    request->send(200, "application/json", "{\"ok\":true}");
+  } else if (strcmp(route, "/live_stop") == 0) {
+    this->live_until_ = millis();
+    request->send(200, "application/json", "{\"ok\":true}");
+  } else if (strcmp(route, "/live_flash") == 0) {
+    JsonDocument doc = json::parse_json(body.data(), body.size());
+    const int pct = doc["brightness"] | 0;  // %
+    this->live_flash_ = (uint8_t) std::max(0, std::min(100, pct));
     request->send(200, "application/json", "{\"ok\":true}");
   } else if (strcmp(route, "/trigger") == 0) {
     Lock lock(this->data_mutex_);

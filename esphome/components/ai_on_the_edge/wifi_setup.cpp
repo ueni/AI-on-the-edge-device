@@ -50,20 +50,37 @@ static bool valid_password(const std::string &pw) {
          std::all_of(pw.begin(), pw.end(), [](char c) { return c >= 0x20 && c < 0x7f; });
 }
 
+// "{name}": name of the device in the YAML, "{mac}": last 3 bytes of the MAC address
+std::string WifiSetup::expand_(const std::string &tmpl) const {
+  uint8_t mac[6];
+  get_mac_address_raw(mac);
+  char suffix[7];
+  snprintf(suffix, sizeof(suffix), "%02x%02x%02x", mac[3], mac[4], mac[5]);
+  std::string out = tmpl;
+  for (size_t pos; (pos = out.find("{name}")) != std::string::npos;)
+    out.replace(pos, 6, this->yaml_name_);
+  for (size_t pos; (pos = out.find("{mac}")) != std::string::npos;)
+    out.replace(pos, 5, suffix);
+  return out;
+}
+
 void WifiSetup::setup() {
   auto *wifi = wifi::global_wifi_component;
 
-  // Options stored from the web interface
-  this->default_name_ = std::string(App.get_name().c_str(), App.get_name().size());
+  // Host name: the one stored in the web interface, otherwise the template ("{name}-{mac}").
+  // Set before WiFi (DHCP host name) and mDNS start, which take it from App.
+  this->yaml_name_ = std::string(App.get_name().c_str(), App.get_name().size());
+  this->default_name_ = this->expand_(this->hostname_template_);
+  if (!valid_hostname(this->default_name_))
+    this->default_name_ = this->yaml_name_;
+  std::string name = this->default_name_;
   nvs_handle_t handle;
   if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
-    // Host name: before WiFi (DHCP host name) and mDNS start, which take it from App
-    size_t hlen = sizeof(this->hostname_buf_);
-    if (nvs_get_str(handle, NVS_KEY_HOSTNAME, this->hostname_buf_, &hlen) == ESP_OK &&
-        valid_hostname(this->hostname_buf_) && this->default_name_ != this->hostname_buf_) {
-      const StringRef &friendly = App.get_friendly_name();
-      App.pre_setup(this->hostname_buf_, strlen(this->hostname_buf_), friendly.c_str(), friendly.size());
-      ESP_LOGI(TAG, "Host name from the web interface: %s", this->hostname_buf_);
+    char stored[sizeof(this->hostname_buf_)];
+    size_t hlen = sizeof(stored);
+    if (nvs_get_str(handle, NVS_KEY_HOSTNAME, stored, &hlen) == ESP_OK && valid_hostname(stored)) {
+      name = stored;
+      ESP_LOGI(TAG, "Host name from the web interface: %s", stored);
     }
     WifiOptions opt{};
     size_t len = sizeof(opt);
@@ -74,18 +91,15 @@ void WifiSetup::setup() {
     }
     nvs_close(handle);
   }
+  if (name != this->yaml_name_) {
+    snprintf(this->hostname_buf_, sizeof(this->hostname_buf_), "%s", name.c_str());
+    const StringRef &friendly = App.get_friendly_name();
+    App.pre_setup(this->hostname_buf_, strlen(this->hostname_buf_), friendly.c_str(), friendly.size());
+  }
   if (this->has_options_)
     wifi->set_min_auth_mode(static_cast<wifi::WifiMinAuthMode>(this->min_auth_));
 
-  // Name of the access point: "{mac}" becomes the last 3 bytes of the MAC address
-  uint8_t mac[6];
-  get_mac_address_raw(mac);
-  char suffix[7];
-  snprintf(suffix, sizeof(suffix), "%02x%02x%02x", mac[3], mac[4], mac[5]);
-  this->ap_ssid_ = this->ap_ssid_template_;
-  const size_t pos = this->ap_ssid_.find("{mac}");
-  if (pos != std::string::npos)
-    this->ap_ssid_.replace(pos, 5, suffix);
+  this->ap_ssid_ = this->expand_(this->ap_ssid_template_);
   if (this->ap_ssid_.size() > 32)
     this->ap_ssid_.resize(32);
   if (wifi->has_ap()) {

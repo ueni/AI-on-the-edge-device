@@ -46,6 +46,7 @@ CONF_FLASH_TX_POWER = "flash_tx_power"
 CONF_MODEL_STORAGE = "model_storage"
 CONF_NETWORK = "network"
 CONF_AP_SSID = "ap_ssid"
+CONF_HOSTNAME = "hostname"
 CONF_WIFI_SETUP_ID = "wifi_setup_id"
 CONF_MODE = "mode"
 CONF_STATIC_IP = "static_ip"
@@ -221,11 +222,25 @@ def _marker_blob(config):
         return header + rgb.tobytes()
 
 
+def _expanded_len(value):
+    """Length after {name} (the device name) and {mac} (6 hex digits) are filled in."""
+    return len(value.replace("{name}", CORE.name or "").replace("{mac}", "000000").encode())
+
+
 def _ap_ssid(value):
     value = cv.string_strict(value)
-    length = len(value.encode()) + (6 - 5 if "{mac}" in value else 0)
-    if not 0 < length <= 32:
+    if not 0 < _expanded_len(value) <= 32:
         raise cv.Invalid("The access point name needs 1 to 32 characters ({mac} counts 6)")
+    return value
+
+
+def _hostname(value):
+    value = cv.string_strict(value)
+    plain = value.replace("{name}", "").replace("{mac}", "")
+    if not all(c.islower() or c.isdigit() or c == "-" for c in plain):
+        raise cv.Invalid("The host name may contain a-z, 0-9, '-', {name} and {mac}")
+    if not 0 < _expanded_len(value) <= 31:
+        raise cv.Invalid("The host name needs 1 to 31 characters ({mac} counts 6)")
     return value
 
 
@@ -255,10 +270,12 @@ CONFIG_SCHEMA = cv.All(
                 *MODEL_STORAGES, lower=True
             ),
             cv.Optional(CONF_NETWORK, default={}): NETWORK_SCHEMA,
-            # Access point for the first setup (WiFi in the web interface); {mac} = last 3 bytes
+            # Access point for the first setup (WiFi in the web interface) and default host name
+            # (changeable in the web interface); {name}: name of the device, {mac}: last 3 bytes
             # of the MAC address
             cv.GenerateID(CONF_WIFI_SETUP_ID): cv.declare_id(WifiSetup),
-            cv.Optional(CONF_AP_SSID, default="esphome-meter-{mac}"): _ap_ssid,
+            cv.Optional(CONF_AP_SSID, default="{name}-{mac}"): _ap_ssid,
+            cv.Optional(CONF_HOSTNAME, default="{name}-{mac}"): _hostname,
             cv.Optional(CONF_TENSOR_ARENA_SIZE, default="800kB"): _byte_size,
             cv.Optional(CONF_IMAGE_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_JPEG_QUALITY, default=85): cv.int_range(min=10, max=100),
@@ -376,6 +393,7 @@ async def to_code(config):
         cg.add(setup.set_parent(var))
         cg.add(setup.set_web_base(base))
         cg.add(setup.set_ap_ssid(config[CONF_AP_SSID]))
+        cg.add(setup.set_hostname(config[CONF_HOSTNAME]))
         cg.add(var.set_wifi_setup(setup))
         # the network list stays available after connecting
         wifi.request_wifi_scan_results()

@@ -17,8 +17,10 @@ interface on the device; Home Assistant gets the values over the ESPHome API.
 
 * Guided setup in the browser: rotation, alignment markers, digit and dial boxes, post-processing, backup
   (also import of a `config.ini` of the original firmware)
-* WiFi setup over the access point `esphome-meter-<mac>`, network and time settings, host name and the
+* WiFi setup over the access point `ai-meter-<mac>`, network and time settings, host name and the
   Home Assistant encryption key in the web interface
+* Live picture for adjusting the camera (fast, low resolution, flash switchable), firmware updates from
+  the releases in the browser, dark mode, works on phones
 * Other models uploaded from the browser (checked there before the upload), stored in flash or on the SD card
 * Expert mode: camera settings, model inputs, diagnostics (memory, stacks, reason of the last restart)
 * Emulation in QEMU, VS Code tasks for building, flashing (USB port found automatically) and JTAG debugging
@@ -37,9 +39,9 @@ it yourself (below).
 
 **Setup:**
 
-1. Connect to the WiFi `esphome-meter-<mac>`; the setup page opens (otherwise `http://192.168.4.1/aiote`).
+1. Connect to the WiFi `ai-meter-<mac>`; the setup page opens (otherwise `http://192.168.4.1/aiote`).
    Choose your network and save: the device restarts and joins it.
-2. Open `http://<name>.local/aiote` (default `watermeter.local`) and follow *Setup*.
+2. Open `http://ai-meter-<mac>.local/aiote` and follow *Setup*.
 3. *Device › Home Assistant*: generate an encryption key, store it on the device and add the device in
    Home Assistant (*Settings › Devices & services › ESPHome*) with this key.
 
@@ -61,8 +63,9 @@ tests. Details: [esphome/README.md](esphome/README.md).
 
 The GitHub workflow *Build* checks every push and pull request (configuration, firmware, emulation,
 host tests). Pushing a tag `v*` (e.g. `git tag v1.0.0 && git push origin v1.0.0`) runs *Release*: it
-builds the firmware and publishes the factory image (first flash) and the OTA image (updates)
-as a GitHub release. The OTA password of the release comes from the repository secret `OTA_PASSWORD`
+builds the firmware (with the tag as version) and publishes the factory image (first flash) and the
+OTA image (updates) as a GitHub release, and mirrors the latest release to the branch `firmware`, from
+where the web interface installs updates (*Device › Firmware*). The OTA password of the release comes from the repository secret `OTA_PASSWORD`
 (*Settings › Secrets and variables › Actions*); without it the release build stops.
 
 ## License

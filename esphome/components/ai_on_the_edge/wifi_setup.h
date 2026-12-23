@@ -3,7 +3,7 @@
 // WiFi setup from the web interface: network (SSID, password, hidden, minimum encryption) and the
 // access point for the first setup.
 //
-// Without a stored network ESPHome starts the access point "esphome-meter-<mac>". This component
+// Without a stored network ESPHome starts the access point "<name>-<mac>". This component
 // runs before the WiFi component: it names the access point, applies the stored options and puts
 // the web interface in front of the captive portal, so that every page a phone opens on the access
 // point leads to /aiote. The network itself is stored where the captive portal stores it
@@ -47,6 +47,7 @@ class WifiSetup : public Component, public AsyncWebHandler {
   void set_parent(AiOnTheEdge *parent) { this->parent_ = parent; }
   void set_web_base(web_server_base::WebServerBase *base) { this->web_base_ = base; }
   void set_ap_ssid(const std::string &tmpl) { this->ap_ssid_template_ = tmpl; }
+  void set_hostname(const std::string &tmpl) { this->hostname_template_ = tmpl; }
 
   /// Status for the web interface (built in the main loop, any task may read it)
   std::string json() const;
@@ -63,7 +64,10 @@ class WifiSetup : public Component, public AsyncWebHandler {
 
   AiOnTheEdge *parent_{nullptr};
   web_server_base::WebServerBase *web_base_{nullptr};
-  std::string ap_ssid_template_{"esphome-meter-{mac}"};
+  std::string ap_ssid_template_{"{name}-{mac}"};
+  std::string hostname_template_{"{name}-{mac}"};
+  std::string expand_(const std::string &tmpl) const;
+  std::string yaml_name_;
   std::string ap_ssid_;
   bool hidden_{false};
   bool has_options_{false};
