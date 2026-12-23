@@ -9,6 +9,9 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_rom_sys.h>
+#ifdef USE_API_NOISE
+#include "esphome/components/api/api_server.h"
+#endif
 #ifdef USE_WIFI
 #include <esp_wifi.h>
 #endif
@@ -736,6 +739,24 @@ void AiOnTheEdge::on_camera_image(const std::shared_ptr<camera::CameraImage> &im
 
 void AiOnTheEdge::loop() {
   this->network_.loop();
+#ifdef AIOTE_API_KEY
+  // Encryption key for Home Assistant from the web interface (stored by the API server in flash)
+  if (this->has_pending_api_key_) {
+    std::array<uint8_t, 32> psk;
+    {
+      Lock lock(this->data_mutex_);
+      psk = this->pending_api_key_;
+      this->pending_api_key_.fill(0);
+      this->has_pending_api_key_ = false;
+    }
+    if (noise::NoiseContext::is_all_zeros(psk)) {
+      api::global_api_server->clear_noise_psk(true);
+    } else {
+      api::global_api_server->save_noise_psk(psk, true);
+    }
+    psk.fill(0);
+  }
+#endif
   FlowState state = this->state_.load();
 
   // a finished upload (or deleted model) is taken into use here, where no reading can run
@@ -1485,6 +1506,22 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
     this->network_.to_json(doc["network"].to<JsonObject>());
   }
   this->performance_json_(doc["performance"].to<JsonObject>());
+  {
+    JsonObject api = doc["api"].to<JsonObject>();
+#ifdef USE_API_NOISE
+    api["has_key"] = api::global_api_server != nullptr && api::global_api_server->get_noise_ctx().has_psk();
+#else
+    api["has_key"] = false;
+#endif
+#ifdef AIOTE_API_KEY
+    api["settable"] = true;
+#else
+    api["settable"] = false;
+#endif
+#ifdef USE_API_NOISE_PSK_FROM_YAML
+    api["from_yaml"] = true;
+#endif
+  }
 #ifdef USE_WIFI
   if (this->wifi_setup_ != nullptr)
     doc["wifi"] = serialized(this->wifi_setup_->json());
@@ -1697,6 +1734,39 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
   } else if (strcmp(route, "/wifi") == 0 && this->wifi_setup_ != nullptr) {
     std::string error;
     if (!this->wifi_setup_->request(body.data(), body.size(), &error)) {
+      request->send(400, "text/plain", error.c_str());
+      return;
+    }
+    request->send(200, "application/json", "{\"ok\":true,\"restart\":true}");
+#endif
+#ifdef AIOTE_API_KEY
+  } else if (strcmp(route, "/api_key") == 0) {
+    // {"key": "<base64, 32 bytes>"} sets the key, {"key": ""} removes it (Home Assistant then needs none)
+    JsonDocument doc = json::parse_json(body.data(), body.size());
+    if (doc.isNull() || !doc["key"].is<const char *>()) {
+      request->send(400, "text/plain", "Expected {\"key\": <base64 key or empty>}");
+      return;
+    }
+    const std::string key = doc["key"].as<std::string>();
+    std::array<uint8_t, 32> psk{};
+    if (!key.empty()) {
+      uint8_t buf[48];
+      if (key.size() != 44 || base64_decode(key, buf, sizeof(buf)) != 32 || noise::NoiseContext::is_all_zeros(
+              *reinterpret_cast<const std::array<uint8_t, 32> *>(buf))) {
+        request->send(400, "text/plain", "The key must be 32 bytes in base64 (44 characters)");
+        return;
+      }
+      memcpy(psk.data(), buf, 32);
+    }
+    Lock lock(this->data_mutex_);
+    this->pending_api_key_ = psk;
+    this->has_pending_api_key_ = true;
+    request->send(200, "application/json", "{\"ok\":true}");
+#endif
+#ifdef USE_WIFI
+  } else if (strcmp(route, "/hostname") == 0 && this->wifi_setup_ != nullptr) {
+    std::string error;
+    if (!this->wifi_setup_->request_hostname(body.data(), body.size(), &error)) {
       request->send(400, "text/plain", error.c_str());
       return;
     }

@@ -39,8 +39,10 @@ psram:
 logger:
 
 api:
-  encryption:
-    key: !secret api_encryption_key
+  # The key for Home Assistant is generated in the web interface (Device > Home Assistant) and
+  # stored on the device. Until then the device also accepts connections without a key.
+  # A fixed key here (key: !secret api_encryption_key) disables that setting.
+  encryption: {}
   actions:
     # Home Assistant action to correct the previous value, e.g. after replacing the meter
     - action: set_previous_value

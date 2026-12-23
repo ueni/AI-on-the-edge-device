@@ -40,6 +40,11 @@
 #include "readout.h"
 #include "wifi_setup.h"
 
+#if defined(USE_API_NOISE) && !defined(USE_API_NOISE_PSK_FROM_YAML)
+#define AIOTE_API_KEY  // the encryption key for Home Assistant is set in the web interface
+#include <array>
+#endif
+
 namespace esphome::ai_on_the_edge {
 
 /// A region of interest in the aligned image.
@@ -350,6 +355,10 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   TaskHandle_t task_{nullptr};
   TaskHandle_t loop_task_{nullptr};
   float flash_tx_power_{0};
+#ifdef AIOTE_API_KEY
+  bool has_pending_api_key_{false};  ///< protected by data_mutex_
+  std::array<uint8_t, 32> pending_api_key_{};  ///< all zeros: remove the key
+#endif
   int8_t saved_tx_power_{0};
   bool tx_power_lowered_{false};
   void limit_tx_power_(bool limit);  ///< main loop, for the stack diagnostics

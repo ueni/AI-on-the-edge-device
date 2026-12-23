@@ -20,6 +20,7 @@ namespace esphome::ai_on_the_edge {
 static const char *const TAG = "ai_on_the_edge.wifi";
 static const char *const NVS_NAMESPACE = "ai_on_the_edge";
 static const char *const NVS_KEY = "wifi";
+static const char *const NVS_KEY_HOSTNAME = "hostname";
 static constexpr uint32_t JSON_INTERVAL_MS = 2000;
 static constexpr uint32_t RESTART_DELAY_MS = 1500;
 static constexpr size_t MAX_NETWORKS = 20;
@@ -32,6 +33,13 @@ struct WifiOptions {
 };
 
 static const char *min_auth_name(uint8_t m) { return m == 0 ? "wpa" : m == 2 ? "wpa3" : "wpa2"; }
+
+// Host name rules of ESPHome: lowercase letters, digits and '-', at most 31 characters
+static bool valid_hostname(const std::string &name) {
+  if (name.empty() || name.size() > 31 || name.front() == '-' || name.back() == '-')
+    return false;
+  return std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; });
+}
 
 static bool valid_password(const std::string &pw) {
   if (pw.empty())
@@ -46,8 +54,17 @@ void WifiSetup::setup() {
   auto *wifi = wifi::global_wifi_component;
 
   // Options stored from the web interface
+  this->default_name_ = std::string(App.get_name().c_str(), App.get_name().size());
   nvs_handle_t handle;
   if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+    // Host name: before WiFi (DHCP host name) and mDNS start, which take it from App
+    size_t hlen = sizeof(this->hostname_buf_);
+    if (nvs_get_str(handle, NVS_KEY_HOSTNAME, this->hostname_buf_, &hlen) == ESP_OK &&
+        valid_hostname(this->hostname_buf_) && this->default_name_ != this->hostname_buf_) {
+      const StringRef &friendly = App.get_friendly_name();
+      App.pre_setup(this->hostname_buf_, strlen(this->hostname_buf_), friendly.c_str(), friendly.size());
+      ESP_LOGI(TAG, "Host name from the web interface: %s", this->hostname_buf_);
+    }
     WifiOptions opt{};
     size_t len = sizeof(opt);
     if (nvs_get_blob(handle, NVS_KEY, &opt, &len) == ESP_OK && len == sizeof(opt) && opt.version == 1) {
@@ -106,10 +123,16 @@ void WifiSetup::loop() {
     }
   }
 
-  bool apply = false;
+  bool apply = false, apply_hostname = false;
   WifiRequest req;
+  std::string hostname;
   {
     LockGuard lock(this->mutex_);
+    if (this->has_pending_hostname_) {
+      this->has_pending_hostname_ = false;
+      hostname = std::move(this->pending_hostname_);
+      apply_hostname = true;
+    }
     if (this->has_pending_) {
       this->has_pending_ = false;
       req = std::move(this->pending_);
@@ -118,6 +141,26 @@ void WifiSetup::loop() {
   }
   if (apply)
     this->apply_(req);
+  if (apply_hostname) {
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+      err = hostname.empty() ? nvs_erase_key(handle, NVS_KEY_HOSTNAME) : nvs_set_str(handle, NVS_KEY_HOSTNAME, hostname.c_str());
+      if (err == ESP_ERR_NVS_NOT_FOUND)
+        err = ESP_OK;
+      if (err == ESP_OK)
+        err = nvs_commit(handle);
+      nvs_close(handle);
+    }
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Could not store the host name: %s", esp_err_to_name(err));
+    } else {
+      ESP_LOGI(TAG, "Host name '%s', restarting", hostname.empty() ? this->default_name_.c_str() : hostname.c_str());
+      this->restarting_ = true;
+      this->set_timeout("restart", RESTART_DELAY_MS, []() { App.safe_reboot(); });
+    }
+    apply = true;  // update the JSON now
+  }
 
   const uint32_t now = millis();
   if (apply || this->last_json_ == 0 || now - this->last_json_ >= JSON_INTERVAL_MS) {
@@ -169,6 +212,7 @@ void WifiSetup::update_json_() {
     doc["channel"] = wifi->get_wifi_channel();
   }
   doc["hostname"] = App.get_name();
+  doc["hostname_default"] = this->default_name_;
   doc["ap_ssid"] = this->ap_ssid_;
   doc["ap_active"] = wifi->is_ap_active();
   if (wifi->is_ap_active())
@@ -273,6 +317,25 @@ bool WifiSetup::request(const uint8_t *data, size_t len, std::string *error) {
   }
   this->pending_ = std::move(req);
   this->has_pending_ = true;
+  return true;
+}
+
+bool WifiSetup::request_hostname(const uint8_t *data, size_t len, std::string *error) {
+  JsonDocument doc = json::parse_json(data, len);
+  if (doc.isNull() || !doc["hostname"].is<const char *>()) {
+    *error = "Expected {\"hostname\": ...}";
+    return false;
+  }
+  std::string name = doc["hostname"].as<std::string>();
+  if (name == this->default_name_)
+    name.clear();
+  if (!name.empty() && !valid_hostname(name)) {
+    *error = "Host name: 1 to 31 lowercase letters, digits and '-' (not at the start or end)";
+    return false;
+  }
+  LockGuard lock(this->mutex_);
+  this->pending_hostname_ = std::move(name);
+  this->has_pending_hostname_ = true;
   return true;
 }
 

@@ -35,7 +35,7 @@ Use the dev container (VS Code: *Reopen in Container*), or install the ESPHome v
 
 ```bash
 cd esphome
-cp secrets.yaml.example secrets.yaml   # API key, OTA password (WiFi optional)
+cp secrets.yaml.example secrets.yaml   # OTA password (WiFi and API key optional)
 esphome run ai-on-the-edge-esp32cam.yaml
 ```
 
@@ -204,6 +204,12 @@ placed in the frame the firmware uses.
   ESPHome's captive portal stores it and restarts the device. On the access point every page leads
   to this setup, also the captive portal check of phones. A network in the YAML (`wifi: ssid:`)
   is used only while none is set here.
+* **Home Assistant**: host name (address `<name>.local`, name in Home Assistant; empty: the
+  name from the YAML; the device restarts) and the encryption key of the API. *Generate key*
+  creates a random key in the browser (or paste an existing one), *Store on device* saves it; the
+  device never shows it again, so copy it into Home Assistant (*Settings › Devices & services ›
+  ESPHome*, add or reconfigure the device). *Remove key* goes back to connections without a key.
+  Needs `api: encryption: {}` without `key:` in the YAML; with a fixed key the card says so.
 * **Models**: choose a digit or dial model from the list of models of this project (downloaded
   by the browser from GitHub) or a `.tflite` file on the computer. The browser checks it before
   anything is sent: TFLite schema, RGB input, number of outputs (→ model type, e.g.
@@ -287,6 +293,8 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 | GET | `/aiote` | Web interface |
 | GET | `/aiote/status` | Status, last results, alignment, models, stage times, memory, camera, address (JSON) |
 | GET | `/aiote/device` | Model storage and slots, WiFi state and networks nearby, network settings and current address, time (JSON) |
+| POST | `/aiote/hostname` | `{"hostname": "..."}` (`""`: the name from the YAML); restarts the device |
+| POST | `/aiote/api_key` | `{"key": "<base64, 32 bytes>"}`, `{"key": ""}` removes it |
 | POST | `/aiote/performance` | `{"cpu_mhz": 0}` (default), `80`, `160` or `240` |
 | POST | `/aiote/wifi` | `{"ssid", "password", "hidden", "min_auth": "wpa"/"wpa2"/"wpa3"}`; without `password` the stored one is kept (same network). Restarts the device |
 | POST | `/aiote/model/digit`, `/aiote/model/analog` | Upload a model: 64 byte header (`ModelHeader` in `model_store.h`) + `.tflite` |

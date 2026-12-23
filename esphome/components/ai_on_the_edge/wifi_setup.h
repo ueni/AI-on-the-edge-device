@@ -52,6 +52,8 @@ class WifiSetup : public Component, public AsyncWebHandler {
   std::string json() const;
   /// Checks a POST /aiote/wifi body; on success the network is stored and the device restarts
   bool request(const uint8_t *data, size_t len, std::string *error);
+  /// POST /aiote/hostname {"hostname": "..."} ("" = name from the YAML); restarts the device
+  bool request_hostname(const uint8_t *data, size_t len, std::string *error);
 
  protected:
   static bool parse_(const uint8_t *data, size_t len, WifiRequest &out, std::string *error);
@@ -73,6 +75,10 @@ class WifiSetup : public Component, public AsyncWebHandler {
   mutable Mutex mutex_;  // guards json_ and pending_
   std::string json_{"{}"};
   std::string configured_ssid_;
+  bool has_pending_hostname_{false};
+  std::string pending_hostname_;
+  std::string default_name_;  ///< name from the YAML
+  char hostname_buf_[32]{};   ///< name from the web interface (App keeps a reference)
   bool has_pending_{false};
   WifiRequest pending_;
 };

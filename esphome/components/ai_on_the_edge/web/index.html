@@ -175,6 +175,7 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
 .msg.err { background:var(--err-soft); color:var(--err); }
 .msg.warn { background:var(--warn-soft); color:var(--warn); }
 .kv .bad, .kv dd.bad { color:var(--err); font-weight:600; }
+.device input.key { width:100%; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:13px; }
 .msg.info { background:var(--accent-soft); color:var(--text); }
 .device input[type=password] { width:170px; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
 .nets { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:8px; max-height:220px; overflow:auto; }
@@ -231,6 +232,7 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:16px 0; }
   <section id="page-device" hidden>
     <div class="device">
       <div class="card stack" id="devWifi" hidden></div>
+      <div class="card stack" id="devHa" hidden></div>
       <div class="card stack" id="devModels"></div>
       <div class="card stack" id="devNetwork"></div>
       <div class="card stack" id="devPerf" hidden></div>
@@ -1434,6 +1436,68 @@ function renderWifi() {
     h("div", { class: "hint muted small" }, "Saving restarts the device."),
   ];
 }
+// ---------------------------------------------------------------- Home Assistant: host name and API key
+const H = { name: null, key: "", keyErr: "", saved: false, confirmClear: false };
+const newKey = () => { const b = new Uint8Array(32); crypto.getRandomValues(b); return btoa(String.fromCharCode(...b)); };
+const keyOk = (k) => { try { return k.length === 44 && atob(k).length === 32 && /[^\0]/.test(atob(k)); } catch { return false; } };
+async function copyText(text, input) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { input.select(); document.execCommand("copy"); }  // http pages have no clipboard API
+  toast("Copied");
+}
+async function saveHostname() {
+  try { await api("/hostname", { json: { hostname: H.name } }); D.restartName = H.name || D.info.wifi.hostname_default; H.name = null; renderDevice(); }
+  catch (e) { toast(e.message, true); }
+}
+async function saveKey(key) {
+  try {
+    await api("/api_key", { json: { key } });
+    H.saved = !!key; H.confirmClear = false; if (!key) H.key = "";
+    toast(key ? "Key stored on the device" : "Key removed");
+    setTimeout(loadDevice, 800);
+  } catch (e) { H.keyErr = e.message; renderDevice(); }
+}
+function renderHa() {
+  const a = D.info.api, wi = D.info.wifi, host = wi ? wi.hostname : null;
+  if (H.name === null && wi) H.name = host;
+  const nameOk = !H.name || /^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$/.test(H.name);
+  return [
+    h("div", { class: "card-head" }, h("h2", {}, "Home Assistant"), h("span", { class: "spacer" }),
+      h("span", { class: "badge " + (a.has_key ? "ok" : "warn") }, a.has_key ? "encrypted" : "no key")),
+    D.restartName && h("div", { class: "msg info" }, "The device restarts with its new name. Continue at ",
+      h("a", { href: `http://${D.restartName}.local${PREFIX}` }, `http://${D.restartName}.local${PREFIX}`), "."),
+    wi && !D.restartName && [
+      field("Host name", `Address http://${H.name || wi.hostname_default}.local, name in Home Assistant. Empty: ${wi.hostname_default}`,
+        h("input", { type: "text", value: H.name || "", placeholder: wi.hostname_default, spellcheck: "false", autocapitalize: "off", maxlength: 31,
+          class: nameOk ? "" : "bad", title: nameOk ? "" : "Lowercase letters, digits and -",
+          oninput: (e) => { H.name = e.target.value.trim().toLowerCase(); }, onchange: () => renderDevice() })),
+      H.name !== host && h("div", { class: "row" },
+        h("button", { class: "btn primary small", disabled: !nameOk, onclick: saveHostname }, "Save & restart"),
+        h("button", { class: "btn ghost small", onclick: () => { H.name = null; renderDevice(); } }, "Discard"),
+        h("span", { class: "hint muted small" }, "Home Assistant finds the device again under the new name; if not, add it again."))],
+    wi && h("hr", { class: "sep" }),
+    h("div", { class: "group" }, "Encryption key (API)"),
+    !a.settable ? h("div", { class: "msg" }, a.from_yaml ? "The key is fixed in the YAML (api: encryption: key). Remove it there to manage the key here."
+      : "Encryption is not enabled in the firmware (api: encryption: {}).") : [
+      h("div", { class: "hint muted small" }, a.has_key
+        ? "A key is stored on the device; it is never shown again. A new key replaces it: Home Assistant then needs the new one."
+        : "No key yet: Home Assistant connects without encryption. Generate a key, store it on the device and enter it in Home Assistant."),
+      h("div", { class: "row" },
+        h("input", { type: "text", class: "key" + (H.keyErr ? " bad" : ""), id: "haKey", value: H.key, placeholder: "Generate a key or paste an existing one",
+          spellcheck: "false", autocomplete: "off", oninput: (e) => { H.key = e.target.value.trim(); H.keyErr = ""; H.saved = false; } })),
+      H.keyErr && h("div", { class: "msg err" }, H.keyErr),
+      h("div", { class: "row" },
+        h("button", { class: "btn small", onclick: () => { H.key = newKey(); H.keyErr = ""; H.saved = false; renderDevice(); } }, "Generate key"),
+        H.key && h("button", { class: "btn ghost small", onclick: () => copyText(H.key, $("haKey")) }, "Copy"),
+        h("button", { class: "btn primary small", disabled: !H.key || H.saved, onclick: () => keyOk(H.key) ? saveKey(H.key) : (H.keyErr = "A key is 32 bytes in base64 (44 characters)", renderDevice()) }, "Store on device"),
+        a.has_key && h("button", { class: "btn ghost small", onclick: () => { if (H.confirmClear) saveKey(""); else { H.confirmClear = true; renderDevice(); } } },
+          H.confirmClear ? "Click again: remove the key" : "Remove key")),
+      H.saved && h("div", { class: "msg info" }, "Stored. In Home Assistant: Settings › Devices & services › ESPHome › this device › Reconfigure, or add the device with ",
+        h("b", {}, `${host || "the device"}.local`), ", and enter this key. Keep a copy: the device does not show it again."),
+    ],
+  ];
+}
+
 // ---------------------------------------------------------------- performance
 async function setCpu(mhz) {
   try { await api("/performance", { json: { cpu_mhz: mhz } }); toast(mhz ? `CPU clock ${mhz} MHz` : "CPU clock: firmware default"); }
@@ -1459,10 +1523,13 @@ function renderDevice() {
   if (!D.info) { $("devModels").replaceChildren(h("div", { class: "muted" }, "Loading…")); $("devNetwork").replaceChildren(); return; }
   // keep the focus in a text field while typing
   const a = document.activeElement;
-  if (a && a.tagName === "INPUT" && (a.type === "text" || a.type === "password") && ($("devNetwork").contains(a) || $("devWifi").contains(a))) return;
+  if (a && a.tagName === "INPUT" && (a.type === "text" || a.type === "password") && a.id !== "haKey" &&
+      ($("devNetwork").contains(a) || $("devWifi").contains(a) || $("devHa").contains(a))) return;
   $("devWifi").hidden = !D.info.wifi;
   if (D.info.wifi) $("devWifi").replaceChildren(...renderWifi().flat(Infinity).filter(Boolean));
   $("devModels").replaceChildren(...renderModels().flat(Infinity).filter(Boolean));
+  $("devHa").hidden = !D.info.api;
+  if (D.info.api && !(a && a.id === "haKey")) $("devHa").replaceChildren(...renderHa().flat(Infinity).filter(Boolean));
   $("devPerf").hidden = !D.info.performance;
   if (D.info.performance) $("devPerf").replaceChildren(...renderPerf().flat(Infinity).filter(Boolean));
   $("devNetwork").replaceChildren(...renderNetwork().flat(Infinity).filter(Boolean));
