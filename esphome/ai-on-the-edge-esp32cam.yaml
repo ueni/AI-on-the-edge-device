@@ -19,7 +19,7 @@ external_components:
       type: local
       path: components
   # Without a checkout of this repository:
-  # - source: github://ueni/AI-Meter@ESPHome
+  # - source: github://ueni/ESPHome-AI-Meter@ESPHome
   #   components: [ai_on_the_edge]
 
 esp32:

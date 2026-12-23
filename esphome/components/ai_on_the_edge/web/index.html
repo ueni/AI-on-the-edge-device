@@ -1614,7 +1614,7 @@ function renderPerf() {
 // ---------------------------------------------------------------- firmware: version, update, restart
 // The browser downloads the update (GitHub serves release files without CORS, so the release build mirrors them to the
 // branch "firmware") and uploads it to the OTA endpoint of the ESPHome web server.
-const UPD_URL = "https://raw.githubusercontent.com/ueni/AI-Meter/firmware/manifest.json";
+const UPD_URL = "https://raw.githubusercontent.com/ueni/ESPHome-AI-Meter/firmware/manifest.json";
 const U = { url: localStorage.getItem("aiote.updUrl") || UPD_URL, auto: localStorage.getItem("aiote.updAuto") === "1",
   avail: null, err: "", msg: "", progress: -1, confirmRestart: false };
 const semver = (v) => (/^v?(\d+)\.(\d+)\.(\d+)/.exec(v || "") || []).slice(1).map(Number);
