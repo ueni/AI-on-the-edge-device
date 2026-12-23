@@ -1,6 +1,6 @@
 """Create raw RGB test images for test_image.cpp from the reference picture of the original firmware.
 
-Usage: make_test_images.py <sd-card/config dir> <output dir>
+Usage: make_test_images.py <data dir: reference.jpg, ref0_org.jpg, ref1_org.jpg> <output dir>
 """
 
 import sys

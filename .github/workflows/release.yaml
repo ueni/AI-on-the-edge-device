@@ -1,0 +1,77 @@
+# Release build: a pushed tag v* (e.g. v1.0.0) builds the firmware and publishes it as a GitHub release.
+# Needs the repository secret OTA_PASSWORD (the password for updates over the air of the released firmware).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release (created on the current commit if it does not exist), e.g. v1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ESPHOME_BUILD_PATH: ${{ github.workspace }}/.build
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: OTA password
+        working-directory: esphome
+        env:
+          OTA_PASSWORD: ${{ secrets.OTA_PASSWORD }}
+        run: |
+          if [ -z "$OTA_PASSWORD" ]; then
+            echo "::error::Set the repository secret OTA_PASSWORD (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+          # quoted for YAML; the WiFi network and the API key are set in the web interface
+          python3 -c 'import json, os; print("ota_password: " + json.dumps(os.environ["OTA_PASSWORD"]))' > secrets.yaml
+
+      - name: ESPHome version of the dev container
+        id: version
+        run: echo "esphome=$(sed -n 's/^ARG ESPHOME_VERSION=//p' .devcontainer/Dockerfile)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install ESPHome
+        run: pip install "esphome==${{ steps.version.outputs.esphome }}" pillow
+
+      - name: Cache toolchains
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/esphome
+          key: esphome-${{ steps.version.outputs.esphome }}-${{ runner.os }}
+
+      - name: Host tests
+        working-directory: esphome
+        run: |
+          tests/readout/run_tests.sh
+          tests/image/run_tests.sh
+
+      - name: Firmware (ESP32-CAM)
+        working-directory: esphome
+        run: esphome compile ai-on-the-edge-esp32cam.yaml
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          cp .build/watermeter/build/firmware.factory.bin "dist/ai-on-the-edge-esphome-${TAG}.factory.bin"
+          cp .build/watermeter/build/firmware.ota.bin "dist/ai-on-the-edge-esphome-${TAG}.ota.bin"
+          (cd dist && sha256sum *.bin > SHA256SUMS)
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
+            --notes "First flash: *.factory.bin at address 0 (USB, e.g. https://web.esphome.io). Updates: *.ota.bin (ESPHome OTA). Setup: connect to the WiFi esphome-meter-<mac>."

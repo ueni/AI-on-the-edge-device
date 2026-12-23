@@ -23,7 +23,7 @@ port; the SD card can only hold uploaded models. ESPHome provides WiFi, OTA, log
 | `ai-on-the-edge-esp32cam.yaml` | Example configuration for the ESP32-CAM (AI-Thinker) |
 | `partitions-4mb-models.csv` | Partition table with a `models` partition for uploaded models |
 | `docs/images/`, `docs/screenshots.mjs` | Screenshots of the web interface, and the script that takes them in the emulation |
-| `models/` | TFLite models (copies from `sd-card/config`) |
+| `models/` | Built-in TFLite models (from `sd-card/config` of the original firmware) |
 | `tests/` | Host unit tests (no hardware needed) |
 | `tools/serial-port.sh` | Finds the USB serial port of the board (used by the VS Code tasks) |
 | `../.devcontainer/` | Build environment |
@@ -415,11 +415,13 @@ flash that build before debugging. USB devices must be passed into the container
 ## Tests
 
 ```bash
-tests/readout/run_tests.sh   # original post-processing unit tests (code/test) + ESPHome tests
+tests/readout/run_tests.sh   # post-processing tests of the original firmware + ESPHome tests
 tests/image/run_tests.sh     # alignment with the reference picture (needs Pillow)
 ```
 
-The readout tests compile `code/test/components/jomjol-flowcontroll/*.cpp` unchanged against a
-small shim, so new upstream test cases are checked against the port.
+The readout tests compile the post-processing tests of the original firmware
+(`tests/readout/upstream/`, from `code/test/components/jomjol-flowcontroll` upstream) unchanged against
+a small shim; newer upstream test cases can be copied there. The image tests use the reference picture
+and markers of the original (`tests/image/data/`).
 `test_flow_pp_negative.cpp` is not run: it predates `ChangeRateThreshold`, and the same behavior
 is tested in `tests/readout/test_esphome_readout.cpp`.

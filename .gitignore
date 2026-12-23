@@ -1,33 +1,14 @@
-# Remove if certain files are committed on purpose
-.pio/
+# Editors (the shared VS Code configuration is committed)
 .vscode/*
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
-.code-workspace
-/sd-card/htm./.vscode/
-/code/build
-/code/.helper
-/sd-card/html/debug/
-/firmware/
-version.txt
-/dist/
-/dist_release/
-/dist_old_ota
-CMakeLists.txt.user
-CMakeCache.txt
-CMakeFiles
-CMakeScripts
-Makefile
-cmake_install.cmake
-install_manifest.txt
-compile_commands.json
-CTestTestfile.cmake
-_deps
-code/edgeAI.code-workspace
+*.code-workspace
 .DS_Store
-tools/parameter-tooltip-generator/html
-tools/parameter-tooltip-generator/AI-on-the-edge-device-docs
+__pycache__/
 
-# ESPHome build output (esphome/*.yaml: build_path)
+# ESPHome build output (ESPHOME_BUILD_PATH, see .devcontainer/devcontainer.json)
 /.build/
+
+# Local tooling
+/.github/modernize/

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Host unit tests for the readout / post-processing logic of the ESPHome component.
-# The original firmware tests in code/test are compiled unchanged against a small shim.
+# The post-processing tests of the original firmware (upstream/, from code/test of
+# jomjol/AI-on-the-edge-device) are compiled unchanged against a small shim.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 COMPONENT="$ROOT/esphome/components/ai_on_the_edge"
-ORIG="$ROOT/code/test/components/jomjol-flowcontroll"
+ORIG="$HERE/upstream"
 BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT
 
