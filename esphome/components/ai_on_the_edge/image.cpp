@@ -340,9 +340,23 @@ bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, i
   // region: per position only the products with the marker remain to be summed up.
   // Large search ranges (up to 200 px) would need megabytes: there the sums are taken directly.
   const int rw = x_stop - x_start + tw, rh = y_stop - y_start + th;
-  const bool integral = (size_t) rw * rh <= 32768;  // at most 384 kB
-  std::vector<uint32_t> int_s(integral ? (size_t) (rw + 1) * (rh + 1) : 0, 0);
-  std::vector<uint64_t> int_s2(integral ? (size_t) (rw + 1) * (rh + 1) : 0, 0);
+  // In PSRAM: malloc (std::vector) only takes the internal RAM, where an allocation failure aborts the
+  // firmware. Without the memory the sums are taken directly (slower, same result).
+  const size_t cells = (size_t) (rw + 1) * (rh + 1);
+  struct Buffer {
+    uint8_t *p;
+    ~Buffer() { free_buffer(this->p); }
+  };
+  Buffer mem{(size_t) rw * rh <= 32768 ? alloc_buffer(cells * (sizeof(uint32_t) + sizeof(uint64_t))) : nullptr};
+  const bool integral = mem.p != nullptr;  // at most 384 kB
+  auto *int_s2 = reinterpret_cast<uint64_t *>(mem.p);  // 8 byte aligned first
+  auto *int_s = reinterpret_cast<uint32_t *>(mem.p + cells * sizeof(uint64_t));
+  if (integral) {
+    std::fill(int_s, int_s + rw + 1, 0);  // first row
+    std::fill(int_s2, int_s2 + rw + 1, 0);
+    for (int y = 1; y <= rh; y++)  // first column
+      int_s[(size_t) y * (rw + 1)] = int_s2[(size_t) y * (rw + 1)] = 0;
+  }
   for (int y = 0; integral && y < rh; y++) {
     const uint8_t *po = img.pixel(x_start, y_start + y);
     uint32_t row = 0;
@@ -358,7 +372,7 @@ bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, i
       int_s2[i] = int_s2[i - rw - 1] + row2;
     }
   }
-  auto box = [rw](const auto &in, int x, int y, int w, int h) {
+  auto box = [rw](const auto *in, int x, int y, int w, int h) {
     const size_t a = (size_t) y * (rw + 1) + x, b = (size_t) (y + h) * (rw + 1) + x;
     return (int64_t) in[b + w] - (int64_t) in[b] - (int64_t) in[a + w] + (int64_t) in[a];
   };
