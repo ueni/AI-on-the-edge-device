@@ -62,7 +62,7 @@ a backup in *Setup › Backup* first and restore it afterwards. Later updates wo
 ai_on_the_edge:
   id: meter_reader
   camera_id: cam             # esp32_camera, 640x480 recommended
-  update_interval: 5min
+  update_interval: 5min      # default reading interval, adjustable in the web interface
   digit_model:
     file: models/dig-cont_0900_s3_q.tflite
     type: auto               # auto, digit, digit_hybrid10, digit100
@@ -171,7 +171,8 @@ and **Discard** work on the draft.
    *Space evenly*; arrow keys move, <kbd>Shift</kbd>+arrows resize, <kbd>Del</kbd> removes.
 4. **Dials**: drag a square per pointer, from the largest to the smallest (↑ reorders);
    counter-clockwise dials can be marked.
-5. **Reading**: decimal point, rejecting decreases or large jumps, more options folded away.
+5. **Reading**: reading interval (all meters, 0.5 to 1440 min; empty: `update_interval` of the
+   YAML; also taken from `[AutoTimer] Interval` of an imported `config.ini`), decimal point, rejecting decreases or large jumps, more options folded away.
 6. **Backup**: download / restore all settings including the markers (a JSON file), import from
    the original firmware, edit the settings as JSON.
 

@@ -899,6 +899,7 @@ const PANELS = {
       field("Forget the previous value after (min)", "At startup, older values are not used", num(S.cfg, "previous_value_max_age", { int: true, min: 0 }))];
     return [
       h("div", { class: "card-head" }, h("h2", {}, "Reading"), h("span", { class: "spacer" }), meterPicker()),
+      intervalField(),
       h("div", {}, PP.filter((f) => !f[5]).map(fieldFor)),
       S.expert ? [h("div", { class: "group" }, "Expert"), h("div", {}, more), readingTrace()]
         : h("details", {}, h("summary", {}, "More options"), h("div", {}, more)),
@@ -922,6 +923,19 @@ const PANELS = {
     ];
   },
 };
+
+/** Reading interval for all meters (interval_s in the settings, empty: the update_interval of the YAML). */
+function intervalField() {
+  const def = S.status && S.status.interval_default_s ? S.status.interval_default_s / 60 : null;
+  const cur = S.cfg.interval_s ? +(S.cfg.interval_s / 60).toFixed(2) : "";
+  return field("Read every (min)", `All meters, 0.5 to 1440. Empty: ${def !== null ? +def.toFixed(2) + " min, " : ""}from the firmware (YAML)`,
+    h("input", { type: "number", min: 0.5, max: 1440, step: 0.5, value: cur, placeholder: def !== null ? String(+def.toFixed(2)) : "",
+      onchange: (e) => edit(() => {
+        const v = parseFloat(e.target.value);
+        if (isNaN(v) || v <= 0) delete S.cfg.interval_s;
+        else S.cfg.interval_s = Math.round(Math.min(1440, Math.max(0.5, v)) * 60);
+      }) }));
+}
 
 /** Last reading of the selected meter, step by step (expert). */
 function readingTrace() {
@@ -1105,6 +1119,9 @@ function parseIni(text, cfg, refs, warn) {
       const roi = { x: +p[1], y: +p[2], w: +p[3], h: +p[4] };
       if (kind === "analogs") roi.ccw = p.length >= 6 && bool(p[5]);
       n[kind].push(roi);
+    } else if (section === "autotimer" && kv && /^interval$/i.test(kv[1])) {
+      const min = parseFloat(kv[2]);  // minutes
+      if (min > 0) cfg.interval_s = Math.round(Math.min(1440, Math.max(0.5, min)) * 60);
     } else if (section === "postprocessing" && kv) {
       const key = kv[1], v = kv[2], dot = key.indexOf(".");
       if (dot < 0) {

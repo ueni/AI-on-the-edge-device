@@ -355,6 +355,8 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   TaskHandle_t task_{nullptr};
   TaskHandle_t loop_task_{nullptr};
   float flash_tx_power_{0};
+  uint32_t yaml_interval_ms_{0};  ///< update_interval from the YAML
+  void apply_interval_(uint32_t interval_s);
 #ifdef AIOTE_API_KEY
   bool has_pending_api_key_{false};  ///< protected by data_mutex_
   std::array<uint8_t, 32> pending_api_key_{};  ///< all zeros: remove the key

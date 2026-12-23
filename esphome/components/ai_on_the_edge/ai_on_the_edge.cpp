@@ -256,6 +256,7 @@ struct ParsedConfig {
   int search_x{20};
   int search_y{20};
   uint32_t max_age_s{12 * 3600};
+  uint32_t interval_s{0};  ///< reading interval, 0: update_interval from the YAML
   std::vector<NumberDef> numbers;
   CameraSettings camera;
 };
@@ -345,6 +346,10 @@ static bool parse_config(const std::string &json, ParsedConfig &cfg, std::string
   cfg.flip = root["flip"] | false;
   cfg.antialiasing = root["antialiasing"] | false;
   cfg.max_age_s = (uint32_t) ((root["previous_value_max_age"] | 720) * 60);
+  {
+    const long interval = root["interval_s"] | 0L;
+    cfg.interval_s = interval <= 0 ? 0 : (uint32_t) std::max(30L, std::min(86400L, interval));  // 30 s .. 24 h
+  }
   JsonObjectConst align = root["alignment"];
   cfg.algo = parse_algo(align["algorithm"] | "default");
   // 0 or less would search the whole image (tens of seconds per marker)
@@ -389,6 +394,7 @@ bool AiOnTheEdge::apply_config_(const std::string &json, std::string *error) {
   this->search_x_ = cfg.search_x;
   this->search_y_ = cfg.search_y;
   this->max_age_s_ = cfg.max_age_s;
+  this->apply_interval_(cfg.interval_s);
   this->camera_settings_ = cfg.camera;
   this->camera_settings_dirty_ = true;  // applied by loop(), the camera driver is not thread safe
   for (auto &m : this->markers_) {
@@ -587,6 +593,7 @@ MeterNumber *AiOnTheEdge::get_number(const std::string &name) {
 
 void AiOnTheEdge::setup() {
   this->loop_task_ = xTaskGetCurrentTaskHandle();
+  this->yaml_interval_ms_ = this->get_update_interval();
   {
     bool problem;
     this->reset_reason_ = reset_reason_name(esp_reset_reason(), &problem);
@@ -940,6 +947,19 @@ void AiOnTheEdge::resources_json_(JsonObject out) {
   out["reset_reason"] = this->reset_reason_;
 }
 
+// Reading interval from the web interface (0: the update_interval of the YAML)
+void AiOnTheEdge::apply_interval_(uint32_t interval_s) {
+  const uint32_t ms = interval_s != 0 ? interval_s * 1000 : this->yaml_interval_ms_;
+  if (ms == 0 || ms == this->get_update_interval())
+    return;
+  this->set_update_interval(ms);
+  if (this->web_ready_) {  // during setup the poller is started afterwards with the new interval
+    this->stop_poller();
+    this->start_poller();
+  }
+  ESP_LOGI(TAG, "Reading every %u s", (unsigned) (ms / 1000));
+}
+
 void AiOnTheEdge::limit_tx_power_(bool limit) {
 #ifdef USE_WIFI
   if (this->flash_tx_power_ <= 0)
@@ -1211,6 +1231,8 @@ void AiOnTheEdge::update_status_json_() {
   doc["status"] = this->status_.load();
   doc["busy"] = this->state_.load() != FlowState::IDLE;
   doc["rounds"] = this->rounds_;
+  doc["interval_s"] = this->get_update_interval() / 1000;
+  doc["interval_default_s"] = this->yaml_interval_ms_ / 1000;
   doc["duration_ms"] = this->duration_;
   // error_ is owned by the processing task while a picture is processed
   doc["error"] = this->state_.load() == FlowState::PROCESSING ? std::string() : this->error_;
