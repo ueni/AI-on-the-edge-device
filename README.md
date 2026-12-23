@@ -62,11 +62,19 @@ tests. Details: [esphome/README.md](esphome/README.md).
 ## Releases
 
 The GitHub workflow *Build* checks every push and pull request (configuration, firmware, emulation,
-host tests). Pushing a tag `v*` (e.g. `git tag v1.0.0 && git push origin v1.0.0`) runs *Release*: it
-builds the firmware (with the tag as version) and publishes the factory image (first flash) and the
-OTA image (updates) as a GitHub release, and mirrors the latest release to the branch `firmware`, from
-where the web interface installs updates (*Device › Firmware*). The OTA password of the release comes from the repository secret `OTA_PASSWORD`
-(*Settings › Secrets and variables › Actions*); without it the release build stops.
+host tests). *Release* publishes the firmware:
+
+* **Push to the branch `release`** (e.g. `git push origin ESPHome:release`): the next version of the
+  series in [`esphome/VERSION`](esphome/VERSION) (`1.0` → `v1.0.0`, `v1.0.1`, …). For a new series
+  change `VERSION` (e.g. `1.1`).
+* or push a tag `v*` (e.g. `git tag v2.0.0 && git push origin v2.0.0`), or run it by hand (*Actions ›
+  Release*).
+
+It builds the firmware with that version, publishes the factory image (first flash) and the OTA image
+(updates) as a GitHub release, and mirrors the latest release to the branch `firmware`, from where the
+web interface installs updates (*Device › Firmware*, also automatically). The OTA password of the
+release comes from the repository secret `OTA_PASSWORD` (*Settings › Secrets and variables ›
+Actions*); without it the release build stops.
 
 ## License
 

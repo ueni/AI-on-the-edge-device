@@ -3,8 +3,8 @@ name: Build
 
 on:
   push:
-    branches: ["**"]
-    tags-ignore: ["v*"]   # tags: release.yaml
+    branches-ignore: [release, firmware]   # release: release.yaml, firmware: release files only
+    tags-ignore: ["v*"]                    # tags: release.yaml
   pull_request:
   workflow_dispatch:
 

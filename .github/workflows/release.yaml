@@ -1,18 +1,29 @@
-# Release build: a pushed tag v* (e.g. v1.0.0) builds the firmware and publishes it as a GitHub release.
+# Release build: publishes the firmware as a GitHub release and as the OTA update of the web interface.
+#
+# - push to the branch "release" (e.g. git push origin ESPHome:release): version v<VERSION>.<n>, with
+#   VERSION from esphome/VERSION (major.minor) and n counting the releases of that series
+# - push of a tag v* (e.g. v1.2.0): that version
+# - run by hand (Actions > Release): the given tag, or the next version like a push to "release"
+#
 # Needs the repository secret OTA_PASSWORD (the password for updates over the air of the released firmware).
 name: Release
 
 on:
   push:
+    branches: [release]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag of the release (created on the current commit if it does not exist), e.g. v1.0.0"
-        required: true
+        description: "Tag of the release, e.g. v1.0.0 (empty: the next version from esphome/VERSION)"
+        required: false
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -20,9 +31,37 @@ jobs:
     timeout-minutes: 60
     env:
       ESPHOME_BUILD_PATH: ${{ github.workspace }}/.build
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the tags, for the next version number
+
+      - name: Version
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            SERIES=$(tr -d ' \n\r' < esphome/VERSION)
+            if ! echo "$SERIES" | grep -Eq '^[0-9]+\.[0-9]+$'; then
+              echo "::error::esphome/VERSION must be <major>.<minor>, e.g. 1.0"; exit 1
+            fi
+            # next number after the highest existing v<series>.<n>
+            LAST=$(git tag -l "v$SERIES.*" | sed "s/^v$SERIES\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+            TAG="v$SERIES.$(( ${LAST:--1} + 1 ))"
+          fi
+          if ! echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Version $TAG is not v<major>.<minor>.<patch>"; exit 1
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::Release $TAG exists already"; exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Release $TAG"
 
       - name: OTA password
         working-directory: esphome
