@@ -95,6 +95,7 @@ struct ReferenceMarker {
   int target_y{0};
   int found_x{0};       ///< position found in the last round
   int found_y{0};
+  float score{0};       ///< match quality at the found position (correlation, -1..1)
   // State of the fast algorithm
   int fast_x{-1};
   int fast_y{-1};

@@ -1343,6 +1343,7 @@ void AiOnTheEdge::update_status_json_() {
       o["h"] = m.image.height();
       o["found_x"] = m.found_x;
       o["found_y"] = m.found_y;
+      o["score"] = roundf(m.score * 100) / 100;  // match quality, 1: identical
     } else {
       markers.add(nullptr);
     }
