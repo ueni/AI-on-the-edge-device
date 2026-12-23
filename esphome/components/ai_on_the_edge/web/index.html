@@ -427,13 +427,17 @@ async function save() {
 }
 
 // ---------------------------------------------------------------- images
-/** Picture to draw on. Boxes and markers live in the aligned frame of the firmware, so this is the
- *  aligned picture of the last reading; while the rotation differs from the saved one it is a preview:
- *  the camera picture rotated here exactly like the firmware does (the markers must be cut again). */
+/** Picture to draw on.
+ *  - Picture and Markers: the camera picture with only the rotation, rotated here exactly like the
+ *    firmware does. That is the frame the alignment refers to: straightening against the aligned
+ *    picture, or cutting markers out of it, would take over an error of the alignment.
+ *  - Digits and Dials: the aligned picture of the last reading (the boxes live in that frame); while
+ *    the rotation differs from the saved one, the rotated camera picture as a preview. */
 const geometryChanged = () => !!S.savedCfg && ["rotation", "flip", "antialiasing"].some((k) => S.cfg[k] !== S.savedCfg[k]);
+const rotationOnly = () => ["picture", "markers", "camera"].includes(S.step);
 function renderReference() {
-  const c = S.ref, preview = geometryChanged() || !S.aligned, im = preview ? S.raw : S.aligned;
-  S.refIsPreview = preview;
+  const preview = geometryChanged() || !S.aligned || rotationOnly(), c = S.ref, im = preview ? S.raw : S.aligned;
+  S.refIsPreview = preview; S.refRotOnly = rotationOnly();
   if (!im || !S.cfg) { S.refData = null; return; }
   const W = im.naturalWidth, H = im.naturalHeight, flip = preview && S.cfg.flip;
   c.width = flip ? H : W; c.height = flip ? W : H;
@@ -483,24 +487,31 @@ function markerQuality(m) {
   mean /= n;
   let v = 0; for (let i = 0; i < n; i++) v += (g[i] - mean) ** 2;
   const std = Math.sqrt(v / n);
+  // like the firmware: normalized cross-correlation, independent of brightness and contrast (every 2nd pixel)
   const sx = S.cfg.alignment.search_x, sy = S.cfg.alignment.search_y;
-  let best = Infinity, bx = 0, by = 0;
-  const ssd = new Map();
+  let tsum = 0, tsum2 = 0, k = 0;
+  for (let y = 0; y < m.h; y += 2) for (let x = 0; x < m.w; x += 2) { const t = g[y * m.w + x] - mean; tsum2 += t * t; k++; }
+  let best = -2, bx = 0, by = 0;
+  const score = new Map();
   for (let dy = -sy; dy <= sy; dy++) for (let dx = -sx; dx <= sx; dx++) {
     const x0 = m.x + dx, y0 = m.y + dy;
     if (x0 < 0 || y0 < 0 || x0 + m.w > W || y0 + m.h > H) continue;
-    let s = 0;
-    for (let y = 0; y < m.h; y += 2) { const row = (y0 + y) * W + x0, mr = y * m.w; for (let x = 0; x < m.w; x += 2) { const d = S.refGray[row + x] - g[mr + x]; s += d * d; } }
-    ssd.set(dx + "," + dy, s);
-    if (s < best) { best = s; bx = dx; by = dy; }
+    let si = 0, si2 = 0, sit = 0;
+    for (let y = 0; y < m.h; y += 2) {
+      const row = (y0 + y) * W + x0, mr = y * m.w;
+      for (let x = 0; x < m.w; x += 2) { const i = S.refGray[row + x], t = g[mr + x] - mean; si += i; si2 += i * i; sit += i * t; }
+    }
+    const vi = si2 - si * si / k, c = vi > 0 && tsum2 > 0 ? sit / Math.sqrt(vi * tsum2) : -1;
+    score.set(dx + "," + dy, c);
+    if (c > best + 1e-9 || (Math.abs(c - best) <= 1e-9 && Math.abs(dx) + Math.abs(dy) < Math.abs(bx) + Math.abs(by))) { best = c; bx = dx; by = dy; }
   }
-  let second = Infinity;
-  for (const [k, s] of ssd) { const [dx, dy] = k.split(",").map(Number); if (Math.abs(dx - bx) > 3 || Math.abs(dy - by) > 3) second = Math.min(second, s); }
-  const samples = Math.ceil(m.w / 2) * Math.ceil(m.h / 2);
-  const ambiguous = isFinite(second) && second / samples < 0.25 * 2 * v / n;
+  let second = -2;
+  for (const [key, c] of score) { const [dx, dy] = key.split(",").map(Number); if (Math.abs(dx - bx) > 3 || Math.abs(dy - by) > 3) second = Math.max(second, c); }
+  const ambiguous = best > 0.5 && second > best - 0.05;
   const found = Math.abs(bx) + Math.abs(by) > 2 ? `found ${bx > 0 ? "+" : ""}${bx}, ${by > 0 ? "+" : ""}${by} px away` : "";
   if (std < 12) return ["err", "Too little contrast"];
   if (ambiguous) return ["warn", "Similar spot nearby: choose a more distinctive feature"];
+  if (best < 0.5) return ["warn", `Hardly matches this picture (match ${best.toFixed(2)}): cut it again`];
   if (found) return ["warn", "Not at its position in this picture (" + found + ")"];
   return ["ok", "Distinctive"];
 }
@@ -723,7 +734,8 @@ function renderDiag() {
     h("dl", { class: "kv" },
       h("dt", {}, "Method"), h("dd", {}, a.algorithm || "—"),
       h("dt", {}, "Correction"), h("dd", {}, `${a.dx || 0}, ${a.dy || 0} px · ${(+a.angle || 0).toFixed(2)}°`),
-      ...(st.markers || []).flatMap((m, i) => m ? [h("dt", {}, "Marker " + (i + 1)), h("dd", {}, m.found_x >= 0 ? `found ${m.found_x}, ${m.found_y} (target ${m.x}, ${m.y})` : "not searched")] : [])),
+      ...(st.markers || []).flatMap((m, i) => m ? [h("dt", {}, "Marker " + (i + 1)), h("dd", {}, m.found_x >= 0 ? [`found ${m.found_x}, ${m.found_y} (target ${m.x}, ${m.y})`,
+        m.score !== undefined && h("span", { class: m.score < 0.5 ? "bad" : "", title: "Match quality of the marker (1: identical). Below 0.5: cut the marker again or choose a more distinct place." }, ` · match ${m.score.toFixed(2)}`)] : "not searched")] : [])),
     h("div", { class: "group" }, "Models"),
     h("dl", { class: "kv" }, Object.entries(st.models || {}).flatMap(([k, m]) => [h("dt", {}, k), h("dd", {}, `${m.type} · ${m.input_width}×${m.input_height} · arena ${kb(m.arena_used)}`)])),
     h("div", { class: "group" }, "Memory"),
@@ -1027,7 +1039,7 @@ function roiPanel(kind) {
 
 const HINTS = {
   camera: "Camera settings take effect with the next picture: Save & read, then compare.",
-  picture: "The picture of the last reading. A changed rotation is previewed here and applied on the device after saving.",
+  picture: "Straighten it here: the alignment then only corrects small movements. A changed rotation is applied on the device after saving.",
   markers: "Drag a box (max. 128×128) to cut the selected marker. Drag a marker to move it, its corner to resize.",
   digits: "Drag to add. Click to select, drag to move, corner to resize. <kbd>←↑→↓</kbd> move, <kbd>Shift</kbd>+arrows resize, <kbd>Alt</kbd> ×10, <kbd>Del</kbd> remove.",
   dials: "Drag to add a square. Click to select, drag to move, corner to resize. <kbd>←↑→↓</kbd> move, <kbd>Shift</kbd>+arrows resize, <kbd>Del</kbd> remove.",
@@ -1037,9 +1049,11 @@ const HINTS = {
 
 function renderSetup() {
   if (!S.cfg) return;
+  if (S.refRotOnly !== rotationOnly()) renderReference();   // the step needs the other picture
   renderSteps();
   $("panel").replaceChildren(...PANELS[S.step]().flat(Infinity).filter(Boolean));
-  $("edHint").innerHTML = (S.refIsPreview && S.refData ? "<b>Preview of the new rotation</b> (camera picture). " : "") + HINTS[S.step];
+  $("edHint").innerHTML = (S.refData && S.refRotOnly ? "Camera picture with your rotation (without the alignment). "
+    : S.refIsPreview && S.refData ? "<b>Preview of the new rotation</b> (camera picture). " : "") + HINTS[S.step];
   drawEditor();
 }
 function renderAll() {

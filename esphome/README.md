@@ -427,6 +427,11 @@ flash that build before debugging. USB devices must be passed into the container
 * WiFi is set up in the web interface over the access point `ai-meter-<mac>` instead of
   `wlan.ini` on the SD card.
 * Uncovered image areas after rotation are black (as in upstream fix #4169).
+* The alignment markers are searched with normalized cross-correlation instead of the pixel
+  difference: a marker is found also when the picture is brighter or darker than the one it was
+  cut from (otherwise the search ends at the edge of its range and turns the picture wrongly).
+  Setup › Picture and Markers show the camera picture with the rotation only, the frame the markers
+  refer to; Expert › Diagnostics shows the match quality of each marker.
 * `CheckDigitIncreaseConsistency` is only applied with a valid previous value. The original
   compared against 0 otherwise.
 * The error text for negative rates contains the value read (the original left it empty).

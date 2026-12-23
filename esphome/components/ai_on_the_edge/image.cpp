@@ -312,36 +312,105 @@ bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, i
     }
   }
 
+  // Zero-mean normalized cross-correlation: independent of the brightness and contrast of the picture
+  // (a marker cut from a brighter or darker picture than the current one is still found). The
+  // original firmware compares the pixels directly (sum of squared differences); with a changed
+  // exposure that prefers the brightest place in the search range instead of the marker.
   const int channels = (algo == AlignmentAlgorithm::DEFAULT) ? 1 : 3;
-  uint64_t min_sum = UINT64_MAX;
+  const int64_t n = (int64_t) tw * th * channels;
+  int64_t sum_t = 0, sum_t2 = 0;
+  for (int ty = 0; ty < th; ty++) {
+    const uint8_t *pt = tpl.pixel(0, ty);
+    for (int tx = 0; tx < tw; tx++) {
+      for (int c = 0; c < channels; c++) {
+        const int v = pt[3 * tx + c];
+        sum_t += v;
+        sum_t2 += v * v;
+      }
+    }
+  }
+  const double var_t = (double) (n * sum_t2 - sum_t * sum_t);
+  double best = -2.0;
   marker.found_x = marker.target_x;
   marker.found_y = marker.target_y;
+  if (var_t <= 0)
+    return false;  // a plain marker cannot be found
 
-  for (int xo = x_start; xo <= x_stop; xo++) {
-    for (int yo = y_start; yo <= y_stop; yo++) {
-      uint64_t sum = 0;
-      for (int ty = 0; ty < th && sum < min_sum; ty++) {
-        const uint8_t *po = img.pixel(xo, yo + ty);
-        const uint8_t *pt = tpl.pixel(0, ty);
-        if (channels == 1) {
+  // Sums of the picture (and of its squares) over every window from integral images of the search
+  // region: per position only the products with the marker remain to be summed up.
+  // Large search ranges (up to 200 px) would need megabytes: there the sums are taken directly.
+  const int rw = x_stop - x_start + tw, rh = y_stop - y_start + th;
+  const bool integral = (size_t) rw * rh <= 32768;  // at most 384 kB
+  std::vector<uint32_t> int_s(integral ? (size_t) (rw + 1) * (rh + 1) : 0, 0);
+  std::vector<uint64_t> int_s2(integral ? (size_t) (rw + 1) * (rh + 1) : 0, 0);
+  for (int y = 0; integral && y < rh; y++) {
+    const uint8_t *po = img.pixel(x_start, y_start + y);
+    uint32_t row = 0;
+    uint64_t row2 = 0;
+    for (int x = 0; x < rw; x++) {
+      for (int c = 0; c < channels; c++) {
+        const uint32_t v = po[3 * x + c];
+        row += v;
+        row2 += v * v;
+      }
+      const size_t i = (size_t) (y + 1) * (rw + 1) + x + 1;
+      int_s[i] = int_s[i - rw - 1] + row;
+      int_s2[i] = int_s2[i - rw - 1] + row2;
+    }
+  }
+  auto box = [rw](const auto &in, int x, int y, int w, int h) {
+    const size_t a = (size_t) y * (rw + 1) + x, b = (size_t) (y + h) * (rw + 1) + x;
+    return (int64_t) in[b + w] - (int64_t) in[b] - (int64_t) in[a + w] + (int64_t) in[a];
+  };
+
+  for (int yo = y_start; yo <= y_stop; yo++) {
+    for (int xo = x_start; xo <= x_stop; xo++) {
+      int64_t sum_i, sum_i2;
+      if (integral) {
+        sum_i = box(int_s, xo - x_start, yo - y_start, tw, th);
+        sum_i2 = box(int_s2, xo - x_start, yo - y_start, tw, th);
+      } else {
+        sum_i = sum_i2 = 0;
+        for (int ty = 0; ty < th; ty++) {
+          const uint8_t *po = img.pixel(xo, yo + ty);
           for (int tx = 0; tx < tw; tx++) {
-            int d = (int) pt[3 * tx] - (int) po[3 * tx];
-            sum += (uint32_t) (d * d);
-          }
-        } else {
-          for (int i = 0; i < tw * 3; i++) {
-            int d = (int) pt[i] - (int) po[i];
-            sum += (uint32_t) (d * d);
+            for (int c = 0; c < channels; c++) {
+              const uint32_t v = po[3 * tx + c];
+              sum_i += v;
+              sum_i2 += v * v;
+            }
           }
         }
       }
-      if (sum < min_sum) {
-        min_sum = sum;
+      const double var_i = (double) (n * sum_i2 - sum_i * sum_i);
+      if (var_i <= 0)
+        continue;
+      int64_t sum_it = 0;
+      for (int ty = 0; ty < th; ty++) {
+        const uint8_t *po = img.pixel(xo, yo + ty);
+        const uint8_t *pt = tpl.pixel(0, ty);
+        uint32_t sit = 0;  // one row: no overflow (tw <= 128)
+        if (channels == 1) {
+          for (int tx = 0; tx < tw; tx++)
+            sit += (uint32_t) po[3 * tx] * pt[3 * tx];
+        } else {
+          for (int i = 0; i < tw * 3; i++)
+            sit += (uint32_t) po[i] * pt[i];
+        }
+        sum_it += sit;
+      }
+      const double score = (double) (n * sum_it - sum_i * sum_t) / sqrt(var_i * var_t);
+      // the nearest of equally good places: prefer the target position
+      if (score > best + 1e-9 || (fabs(score - best) <= 1e-9 &&
+                                  abs(xo - marker.target_x) + abs(yo - marker.target_y) <
+                                      abs(marker.found_x - marker.target_x) + abs(marker.found_y - marker.target_y))) {
+        best = score;
         marker.found_x = xo;
         marker.found_y = yo;
       }
     }
   }
+  marker.score = (float) best;
 
   if (algo == AlignmentAlgorithm::FAST) {
     marker.fast_x = marker.found_x;

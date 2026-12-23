@@ -1,5 +1,6 @@
 // Host test of the image pipeline: alignment of a shifted and rotated picture with the
 // alignment markers of the original firmware (data/, from sd-card/config of the original).
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -67,6 +68,28 @@ int main(int argc, char **argv) {
           m0.found_y);
     CHECK(std::abs(m1.found_x - 456) <= 1 && std::abs(m1.found_y - 138) <= 1, "marker1 found at %d,%d", m1.found_x,
           m1.found_y);
+  }
+
+  // a darker picture with less contrast (other exposure, night) than the one the markers were cut
+  // from: the markers are still found at their position (the pixel difference of the original
+  // firmware chose the brightest place at the edge of the search range instead)
+  for (auto scale : {0.35f, 1.6f}) {
+    RgbImage dark;
+    dark.copy_from(reference);
+    for (size_t i = 0; i < dark.size(); i++)
+      dark.data()[i] = (uint8_t) std::min(255.0f, 12.0f + dark.data()[i] * scale);
+    for (auto algo : {AlignmentAlgorithm::DEFAULT, AlignmentAlgorithm::HIGH_ACCURACY}) {
+      ReferenceMarker d0, d1;
+      d0.image.copy_from(m0.image);
+      d1.image.copy_from(m1.image);
+      d0.target_x = 119, d0.target_y = 273, d1.target_x = 456, d1.target_y = 138;
+      find_template(dark, d0, 20, 20, algo);
+      find_template(dark, d1, 20, 20, algo);
+      CHECK(std::abs(d0.found_x - 119) <= 1 && std::abs(d0.found_y - 273) <= 1,
+            "brightness x%.2f: marker0 found at %d,%d", scale, d0.found_x, d0.found_y);
+      CHECK(std::abs(d1.found_x - 456) <= 1 && std::abs(d1.found_y - 138) <= 1,
+            "brightness x%.2f: marker1 found at %d,%d", scale, d1.found_x, d1.found_y);
+    }
   }
 
   // digit ROI of config.ini (main.dig2 343 126 30 54) before alignment differs ...
