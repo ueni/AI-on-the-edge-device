@@ -1413,13 +1413,8 @@ function renderModels() {
 // ---------------------------------------------------------------- network and time
 const ip4 = (s) => { const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s || ""); return m && m.slice(1).every((x) => +x < 256) ? m.slice(1).reduce((a, x) => a * 256 + +x, 0) : null; };
 function checkNet(n) {
-  const e = {}, need = n.mode === "static" || n.fallback, ip = ip4(n.ip), mask = ip4(n.subnet), gw = ip4(n.gateway);
-  if (need) {
-    if (!ip) e.ip = "Not a valid address";
-    if (mask === null || mask === 0 || ((~mask >>> 0) & ((~mask >>> 0) + 1)) !== 0) e.subnet = "Not a valid subnet mask";
-    if (n.gateway && gw === null) e.gateway = "Not a valid address";
-    else if (n.gateway && ip && !e.subnet && (((ip ^ gw) & mask) >>> 0) !== 0) e.gateway = "Not in the subnet of the address";
-  }
+  const e = {};
+  if (n.dhcp_dns_override && !n.dns1) e.dns1 = "Needed for own DNS servers";
   for (const k of ["dns1", "dns2"]) if (n[k] && ip4(n[k]) === null) e[k] = "Not a valid address";
   n.ntp.forEach((s, i) => { if (s && !/^[A-Za-z0-9.-]+$/.test(s)) e["ntp" + i] = "Not a valid server name"; });
   return e;
@@ -1434,16 +1429,15 @@ async function saveNet() {
   const n = D.net; n.ntp = n.ntp.filter(Boolean);
   D.netErr = checkNet(n);
   if (Object.keys(D.netErr).length) { renderDevice(); toast("Please correct the marked fields", true); return; }
-  const cur = D.info.network.current.ip, moves = n.mode === "static" && n.ip !== cur;
   try {
     await api("/network", { json: n }); D.netDirty = false; toast("Network settings stored");
-    if (moves) { D.moved = n.ip; renderDevice(); return; }
   } catch (e) { toast(e.message, true); }
   setTimeout(loadDevice, 2500);
 }
 function renderNetwork() {
   const net = D.info.network, cur = net.current, t = net.time, n = D.net;
-  const src = { dhcp: ["DHCP", "ok"], static: ["static", "ok"], fallback: ["fallback address", "warn"], none: ["no address", "err"] }[cur.source] || [cur.source, ""];
+  const src = { dhcp: ["DHCP", "ok"], none: ["no address", "err"] }[cur.source] || [cur.source, ""];
+  const w = D.info.wifi, apWait = w && w.ap_timeout_s;
   const ntpPh = n.ntp.length ? [] : t.servers;
   const ntp = Array.from({ length: t.max_servers || 1 }, (_, i) => n.ntp[i] || "");
   const devTime = t.valid ? new Date(t.now * 1000).toLocaleString() : "not set";
@@ -1452,21 +1446,13 @@ function renderNetwork() {
     h("div", { class: "kv" }, h("span", {}, "Address"), h("span", {}, `${cur.ip} / ${cur.subnet}`), h("span", {}, "Gateway"), h("span", {}, cur.gateway),
       h("span", {}, "DNS"), h("span", {}, (cur.dns || []).join(", ") || "—"), S.expert && [h("span", {}, "Interface"), h("span", {}, `${cur.interface}, link ${cur.link ? "up" : "down"}`)]),
     D.info.wifi && hostnameFields(),
-    D.moved && h("div", { class: "msg warn" }, "The device changes its address now. Continue at ", h("a", { href: `http://${D.moved}${PREFIX}` }, `http://${D.moved}${PREFIX}`)),
-    field("Address", null, h("div", { class: "seg" }, [["dhcp", "DHCP"], ["static", "Static"]].map(([v, l]) =>
-      h("button", { "aria-pressed": String(n.mode === v), onclick: () => { n.mode = v; D.netDirty = true; D.netErr = checkNet(n); renderDevice(); } }, l)))),
-    n.mode === "dhcp" && field("Fixed address without DHCP", "Used when no DHCP server answers", h("input", { type: "checkbox", checked: n.fallback,
-      onchange: (e) => { n.fallback = e.target.checked; D.netDirty = true; D.netErr = checkNet(n); renderDevice(); } })),
-    n.mode === "dhcp" && n.fallback && field("Wait for DHCP (s)", null, h("input", { type: "number", min: 5, max: 40, value: n.fallback_timeout,
-      onchange: (e) => { n.fallback_timeout = clamp(parseInt(e.target.value) || 20, 5, 40); D.netDirty = true; } })),
-    (n.mode === "static" || n.fallback) && [
-      field(n.mode === "static" ? "IP address" : "Fixed IP address", D.netErr.ip, netInput("ip", "192.168.1.200")),
-      field("Subnet mask", D.netErr.subnet, netInput("subnet", "255.255.255.0")),
-      field("Gateway", D.netErr.gateway, netInput("gateway", "192.168.1.1"))],
-    (n.mode === "static" || n.fallback || n.dhcp_dns_override) && [
-      field("DNS server", D.netErr.dns1, netInput("dns1", n.gateway)), field("Second DNS server", D.netErr.dns2, netInput("dns2", "optional"))],
-    n.mode === "dhcp" && field("Own DNS servers with DHCP", "Instead of the ones from the DHCP server", h("input", { type: "checkbox", checked: n.dhcp_dns_override,
-      onchange: (e) => { n.dhcp_dns_override = e.target.checked; D.netDirty = true; renderDevice(); } })),
+    h("div", { class: "hint muted small" }, "The address comes from DHCP. ", apWait
+      ? `Without an answer the device opens its access point ${w.ap_ssid} after ${apWait} s (page: http://192.168.4.1${PREFIX}) and keeps trying to connect.`
+      : ""),
+    field("Own DNS servers", "Instead of the ones from the DHCP server", h("input", { type: "checkbox", checked: n.dhcp_dns_override,
+      onchange: (e) => { n.dhcp_dns_override = e.target.checked; D.netDirty = true; D.netErr = checkNet(n); renderDevice(); } })),
+    n.dhcp_dns_override && [
+      field("DNS server", D.netErr.dns1, netInput("dns1", cur.gateway)), field("Second DNS server", D.netErr.dns2, netInput("dns2", "optional"))],
     h("hr", { class: "sep" }),
     h("div", { class: "card-head" }, h("h2", {}, "Time"), h("span", { class: "spacer" }), h("span", { class: "badge " + (t.valid ? "ok" : "warn") }, t.valid ? "synchronized" : "not set")),
     h("div", { class: "kv" }, h("span", {}, "Device time"), h("span", {}, devTime)),
@@ -1476,7 +1462,6 @@ function renderNetwork() {
     h("div", { class: "row" },
       h("button", { class: "btn primary small", disabled: !D.netDirty, onclick: saveNet }, "Save network & time"),
       D.netDirty && h("button", { class: "btn ghost small", onclick: () => { D.net = null; D.netDirty = false; D.netErr = {}; loadDevice(); } }, "Discard")),
-    n.mode === "static" && h("div", { class: "hint muted small" }, "A wrong static address makes the device unreachable; it can then only be reset by flashing over USB with the flash erased."),
   ];
 }
 // ---------------------------------------------------------------- WiFi
