@@ -1509,7 +1509,15 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
   {
     JsonObject api = doc["api"].to<JsonObject>();
 #ifdef USE_API_NOISE
-    api["has_key"] = api::global_api_server != nullptr && api::global_api_server->get_noise_ctx().has_psk();
+    // Unprovisioned devices use the well-known all-zeros key: that is no key
+    bool has_key = false;
+    if (api::global_api_server != nullptr && api::global_api_server->get_noise_ctx().has_psk()) {
+      noise::psk_t psk;
+      api::global_api_server->get_noise_ctx().load_psk(psk);
+      has_key = !noise::NoiseContext::is_all_zeros(psk);
+      psk.fill(0);
+    }
+    api["has_key"] = has_key;
 #else
     api["has_key"] = false;
 #endif

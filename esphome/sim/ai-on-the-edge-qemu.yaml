@@ -29,11 +29,11 @@ psram:
   speed: 40MHz
 
 logger:
+  level: DEBUG
 
 # Home Assistant API; the encryption key is set in the web interface (Device > Home Assistant)
 api:
   encryption: {}
-  level: DEBUG
 
 ethernet:
   type: OPENETH
