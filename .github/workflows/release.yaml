@@ -60,8 +60,11 @@ jobs:
           if gh release view "$TAG" > /dev/null 2>&1; then
             echo "::error::Release $TAG exists already"; exit 1
           fi
+          # version in the firmware (web interface, Home Assistant): the release and the commit
+          VERSION="$TAG+$(git rev-parse --short=7 HEAD)"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
-          echo "Release $TAG"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Release $TAG, firmware version $VERSION"
 
       - name: OTA password
         working-directory: esphome
@@ -102,7 +105,7 @@ jobs:
 
       - name: Firmware (ESP32-CAM)
         working-directory: esphome
-        run: esphome -s version "$TAG" compile ai-on-the-edge-esp32cam.yaml
+        run: esphome -s version "$VERSION" compile ai-on-the-edge-esp32cam.yaml
 
       - name: Release
         env:
@@ -113,7 +116,7 @@ jobs:
           cp .build/ai-meter/build/firmware.ota.bin "dist/ai-meter-${TAG}.ota.bin"
           (cd dist && sha256sum *.bin > SHA256SUMS)
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
-            --notes "First flash: *.factory.bin at address 0 (USB, e.g. https://web.esphome.io). Updates: Device > Firmware in the web interface (or *.ota.bin with ESPHome OTA). Setup: connect to the WiFi ai-meter-<mac>."
+            --notes "Firmware version $VERSION. First flash: *.factory.bin at address 0 (USB, e.g. https://web.esphome.io). Updates: Device > Firmware in the web interface (or *.ota.bin with ESPHome OTA). Setup: connect to the WiFi ai-meter-<mac>."
 
       # GitHub serves release files without CORS headers, so the web interface cannot download them.
       # The branch "firmware" holds the latest release (raw.githubusercontent.com allows CORS) with a
@@ -129,10 +132,10 @@ jobs:
           python3 - <<'PY'
           import hashlib, json, os
           ota = open("mirror/ai-meter.ota.bin", "rb").read()
-          tag, repo = os.environ["TAG"], os.environ["REPO"]
+          tag, version, repo = os.environ["TAG"], os.environ["VERSION"], os.environ["REPO"]
           manifest = {
               "name": "ai-meter",
-              "version": tag,
+              "version": version,
               "home_assistant_domain": "esphome",
               "new_install_prompt_erase": False,
               "builds": [{
@@ -141,7 +144,7 @@ jobs:
                       "path": "ai-meter.ota.bin",
                       "md5": hashlib.md5(ota).hexdigest(),
                       "sha256": hashlib.sha256(ota).hexdigest(),
-                      "summary": f"ai-meter {tag}",
+                      "summary": f"ai-meter {version}",
                       "release_url": f"https://github.com/{repo}/releases/tag/{tag}",
                   },
                   "parts": [{"path": "ai-meter.factory.bin", "offset": 0}],
@@ -152,5 +155,5 @@ jobs:
           cd mirror
           git init -q -b firmware
           git add -A
-          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "Firmware $TAG"
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "Firmware $VERSION"
           git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" firmware

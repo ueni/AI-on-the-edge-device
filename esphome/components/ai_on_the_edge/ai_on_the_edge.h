@@ -247,6 +247,9 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
 
 #ifdef USE_TEXT_SENSOR
   void set_status_sensor(text_sensor::TextSensor *s) { this->status_sensor_ = s; }
+  void set_version_sensor(text_sensor::TextSensor *s) { this->version_sensor_ = s; }
+  /// Firmware version: esphome: project: version, plus the commit ("v1.0.0+abc1234", "dev+abc1234")
+  static std::string firmware_version();
 #endif
 #ifdef USE_SENSOR
   void set_duration_sensor(sensor::Sensor *s) { this->duration_sensor_ = s; }
@@ -414,6 +417,7 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
 
 #ifdef USE_TEXT_SENSOR
   text_sensor::TextSensor *status_sensor_{nullptr};
+  text_sensor::TextSensor *version_sensor_{nullptr};
 #endif
 #ifdef USE_SENSOR
   sensor::Sensor *duration_sensor_{nullptr};

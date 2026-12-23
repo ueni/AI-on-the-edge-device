@@ -664,6 +664,8 @@ void AiOnTheEdge::setup() {
   }
 
   this->update_status_json_();
+  if (this->version_sensor_ != nullptr)
+    this->version_sensor_->publish_state(firmware_version());
 #ifdef USE_WIFI
   const bool own_handler = this->wifi_setup_ == nullptr;
 #else
@@ -676,6 +678,19 @@ void AiOnTheEdge::setup() {
   this->web_ready_ = true;
 }
 
+std::string AiOnTheEdge::firmware_version() {
+#ifdef ESPHOME_PROJECT_VERSION
+  std::string v = ESPHOME_PROJECT_VERSION;
+#else
+  std::string v = "dev";
+#endif
+#ifdef AIOTE_GIT_HASH
+  if (v.find('+') == std::string::npos)  // release builds already carry the commit
+    v += "+" AIOTE_GIT_HASH;
+#endif
+  return v;
+}
+
 void AiOnTheEdge::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "AI-on-the-edge:\n"
@@ -684,9 +699,10 @@ void AiOnTheEdge::dump_config() {
                 "  Analog model: %s\n"
                 "  Model upload: %s\n"
                 "  Meters: %u\n"
+                "  Version: %s\n"
                 "  Web interface: http://<device>%s",
                 (unsigned) this->arena_size_, this->digit_model_ ? "yes" : "no", this->analog_model_ ? "yes" : "no",
-                this->store_.medium_name(), (unsigned) this->numbers_.size(), URL_PREFIX);
+                this->store_.medium_name(), (unsigned) this->numbers_.size(), firmware_version().c_str(), URL_PREFIX);
   LOG_UPDATE_INTERVAL(this);
 }
 
@@ -1603,10 +1619,9 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
   this->performance_json_(doc["performance"].to<JsonObject>());
   {
     JsonObject fw = doc["firmware"].to<JsonObject>();
-#ifdef ESPHOME_PROJECT_VERSION
-    fw["version"] = ESPHOME_PROJECT_VERSION;
-#else
-    fw["version"] = "dev";
+    fw["version"] = firmware_version();
+#ifdef AIOTE_GIT_HASH
+    fw["commit"] = AIOTE_GIT_HASH;
 #endif
     fw["esphome"] = ESPHOME_VERSION;
     char built[Application::BUILD_TIME_STR_SIZE];

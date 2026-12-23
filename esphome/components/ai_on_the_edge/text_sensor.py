@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import text_sensor
 import esphome.config_validation as cv
-from esphome.const import CONF_STATUS, ENTITY_CATEGORY_DIAGNOSTIC
+from esphome.const import CONF_STATUS, CONF_VERSION, ENTITY_CATEGORY_DIAGNOSTIC
 
 from . import CONF_AI_ON_THE_EDGE_ID, CONF_METER_ID, AiOnTheEdge, MeterNumber
 
@@ -31,10 +31,14 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_STATUS): text_sensor.text_sensor_schema(
                 icon="mdi:list-status", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
             ),
+            # firmware version with the commit, e.g. v1.0.0+abc1234
+            cv.Optional(CONF_VERSION): text_sensor.text_sensor_schema(
+                icon="mdi:new-box", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
+            ),
         }
     ),
     _require_meter_id,
-    cv.has_at_least_one_key(CONF_RAW, CONF_ERROR, CONF_STATUS),
+    cv.has_at_least_one_key(CONF_RAW, CONF_ERROR, CONF_STATUS, CONF_VERSION),
 )
 
 
@@ -51,3 +55,6 @@ async def to_code(config):
     if CONF_STATUS in config:
         sens = await text_sensor.new_text_sensor(config[CONF_STATUS])
         cg.add(hub.set_status_sensor(sens))
+    if CONF_VERSION in config:
+        sens = await text_sensor.new_text_sensor(config[CONF_VERSION])
+        cg.add(hub.set_version_sensor(sens))

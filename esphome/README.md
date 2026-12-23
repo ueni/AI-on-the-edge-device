@@ -215,7 +215,7 @@ a summary (network, address, version, models).
 * **Network**: host name (address `<name>.local`, name in Home Assistant; default
   `ai-meter-<mac>`; the device restarts), address (DHCP or static, fixed address without DHCP),
   DNS and NTP servers.
-* **Firmware**: version and build time; *Restart device*; updates. *Install file…* installs an
+* **Firmware**: version with commit (e.g. `v1.0.0+abc1234`, local builds `dev+abc1234`, `-dirty` with uncommitted changes) and build time; *Restart device*; updates. *Install file…* installs an
   `.ota.bin` (a factory image is refused). *Check for update* reads the manifest at *Update source*
   (default: the branch `firmware` of this repository, written by the release workflow, because
   GitHub serves release files without CORS) and offers *Install <version>*; the browser downloads

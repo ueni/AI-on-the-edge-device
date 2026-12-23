@@ -5,7 +5,9 @@
 substitutions:
   name: ai-meter             # host name: ai-meter-<mac> (hostname below, changeable in the web interface)
   friendly_name: AI Meter
-  version: dev               # set by the release build (esphome -s version v1.2.3 ...)
+  # Release version, set by the release build (esphome -s version v1.2.3+<commit> ...); other builds
+  # show dev+<commit> in the web interface and in the Firmware version entity
+  version: dev
 
 esphome:
   name: ${name}
@@ -190,6 +192,9 @@ text_sensor:
   - platform: ai_on_the_edge
     status:
       name: Status
+    # e.g. v1.0.0+abc1234 (release and commit); also in the device info of Home Assistant
+    version:
+      name: Firmware version
 
 button:
   - platform: template

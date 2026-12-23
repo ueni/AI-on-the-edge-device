@@ -10,6 +10,7 @@ import gzip
 import json
 from pathlib import Path
 import struct
+import subprocess
 
 from esphome import automation
 import esphome.codegen as cg
@@ -342,9 +343,25 @@ def _validate_flash(config):
 FINAL_VALIDATE_SCHEMA = _validate_flash
 
 
+def _git_hash():
+    """Short commit hash of the checkout this component comes from ("-dirty" with local changes)."""
+    git = ["git", "-c", "safe.directory=*", "-C", str(Path(__file__).parent)]
+    try:
+        head = subprocess.run([*git, "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True, timeout=10)
+        if head.returncode != 0:
+            return ""
+        dirty = subprocess.run([*git, "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True, timeout=10)
+        return head.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+    # version: esphome: project: version, plus the commit (web interface, Home Assistant)
+    if git_hash := _git_hash():
+        cg.add_define("AIOTE_GIT_HASH", git_hash)
 
     cam = await cg.get_variable(config[CONF_CAMERA_ID])
     cg.add(var.set_camera(cam))

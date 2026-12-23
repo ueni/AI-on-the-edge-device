@@ -131,6 +131,8 @@ text_sensor:
   - platform: ai_on_the_edge
     status:
       name: Status
+    version:
+      name: Firmware version
 
 button:
   - platform: template

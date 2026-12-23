@@ -31,6 +31,7 @@ button, input, select, textarea { font:inherit; color:inherit; }
 .tabs button { border:0; background:transparent; padding:4px 12px; border-radius:8px; cursor:pointer; color:var(--muted); font-weight:500; }
 .tabs button[aria-selected=true] { background:var(--surface); color:var(--text); box-shadow:var(--shadow); }
 .spacer { flex:1; }
+.btn.upd { background:var(--warn-soft); color:var(--warn); border-color:transparent; font-weight:600; }
 .pill { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); white-space:nowrap; }
 .pill::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--ok); }
 .pill.busy::before { background:var(--accent); animation:pulse 1s infinite; }
@@ -218,6 +219,7 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
   <span class="spacer"></span>
   <label class="switch" title="Dark mode"><input type="checkbox" id="dark"> Dark</label>
   <label class="switch" title="Camera settings, diagnostics and all options"><input type="checkbox" id="expert"> Expert</label>
+  <button class="btn small upd" id="updBadge" hidden>Update</button>
   <span class="pill" id="pill">connecting…</span>
   <button class="btn primary" id="btnRead" title="Take a picture and read the meter (uses the saved settings)">Read now</button>
 </header>
@@ -1309,6 +1311,7 @@ const D = { info: null, pick: [null, null], busy: false, net: null, netErr: {}, 
 
 async function loadDevice() {
   try { D.info = await (await api("/device")).json(); } catch (e) { D.info = null; toast("Device info: " + e.message, true); }
+  if (D.info && D.info.firmware) { fwVersion = D.info.firmware.version; updateBadge(); }
   if (D.info && !D.net) D.net = JSON.parse(JSON.stringify(D.info.network.settings));
   if (D.info && D.info.wifi && !D.wifiDirty) {
     const c = D.info.wifi.configured;
@@ -1625,7 +1628,7 @@ function newer(a, b) {   // a newer than b; a build without a version number ("d
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
   return false;
 }
-async function checkUpdate() {
+async function checkUpdate(quiet = false) {
   U.err = "";
   try {
     const r = await fetch(U.url, { cache: "no-store" });
@@ -1633,9 +1636,17 @@ async function checkUpdate() {
     const m = await r.json(), b = (m.builds || []).find((x) => /^esp32$/i.test(x.chipFamily || "")) || (m.builds || [])[0];
     if (!m.version || !b || !b.ota || !b.ota.path) throw new Error("not a firmware manifest");
     U.avail = { version: m.version, url: new URL(b.ota.path, r.url).href, notes: b.ota.release_url || "" };
-  } catch (e) { U.avail = null; U.err = "Update check failed: " + e.message; }
+  } catch (e) { U.avail = null; if (!quiet) U.err = "Update check failed: " + e.message; }
   localStorage.setItem("aiote.updChecked", String(Date.now()));
-  renderDevice();
+  localStorage.setItem("aiote.updAvail", JSON.stringify(U.avail));
+  updateBadge(); renderDevice();
+}
+// note in the top bar when a newer release is available
+let fwVersion = null;
+function updateBadge() {
+  const b = $("updBadge"), up = U.avail && fwVersion && newer(U.avail.version, fwVersion);
+  b.hidden = !up;
+  if (up) { b.textContent = `Update ${U.avail.version.split("+")[0]}`; b.title = `Version ${U.avail.version} is available (installed: ${fwVersion})`; }
 }
 async function installUpdate(src, name) {
   if (U.progress >= 0) return;
@@ -1677,13 +1688,20 @@ async function restartDevice() {
   try { await api("/restart", { json: {} }); waitRestart("The device restarts…"); } catch (e) { toast(e.message, true); }
 }
 // automatic updates: checked by this browser at most every 6 h while a page is open; only release builds are replaced
+// Checks for a new release at most every 6 h (the result is kept in this browser) and points to it;
+// with "Install updates automatically" it is installed (release builds only, never "dev" builds)
 async function autoUpdate(info) {
-  if (!U.auto || !info.firmware || semver(info.firmware.version).length < 3) return;
-  if (Date.now() - +(localStorage.getItem("aiote.updChecked") || 0) < 6 * 3600e3) return;
-  await checkUpdate();
-  if (U.avail && newer(U.avail.version, info.firmware.version)) { toast(`Installing update ${U.avail.version}…`); installUpdate(U.avail.url); }
+  if (!info.firmware) return;
+  fwVersion = info.firmware.version;
+  if (Date.now() - +(localStorage.getItem("aiote.updChecked") || 0) < 6 * 3600e3) {
+    if (!U.avail) try { U.avail = JSON.parse(localStorage.getItem("aiote.updAvail") || "null"); } catch {}
+  } else await checkUpdate(true);
+  updateBadge();
+  if (U.auto && semver(fwVersion).length === 3 && U.avail && newer(U.avail.version, fwVersion) && U.progress < 0 && !D.restarting) {
+    toast(`Installing update ${U.avail.version}…`); installUpdate(U.avail.url);
+  }
 }
-setInterval(() => D.info && autoUpdate(D.info), 3600e3);
+setInterval(() => api("/device").then((r) => r.json()).then(autoUpdate).catch(() => {}), 3600e3);
 function renderFw() {
   const f = D.info.firmware || {}, a = U.avail, up = a && newer(a.version, f.version);
   return [
@@ -1767,6 +1785,7 @@ $("btnRead").onclick = async () => {
   try { await api("/trigger", { json: {} }); $("btnRead").disabled = true; setTimeout(poll, 300); }
   catch (e) { toast(e.message, true); }
 };
+$("updBadge").onclick = () => { OPEN.add("devFw"); localStorage.setItem("aiote.devOpen", JSON.stringify([...OPEN])); document.querySelector('.tabs button[data-page="device"]').click(); };
 $("dark").checked = document.documentElement.dataset.theme === "dark";
 $("dark").onchange = (e) => { const t = e.target.checked ? "dark" : "light"; document.documentElement.dataset.theme = t; localStorage.setItem("aiote.theme", t); drawOverview(); };
 $("expert").checked = S.expert;

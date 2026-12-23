@@ -70,7 +70,9 @@ host tests). *Release* publishes the firmware:
 * or push a tag `v*` (e.g. `git tag v2.0.0 && git push origin v2.0.0`), or run it by hand (*Actions ›
   Release*).
 
-It builds the firmware with that version, publishes the factory image (first flash) and the OTA image
+It builds the firmware with that version and the commit (e.g. `v1.0.0+abc1234`; shown in the web
+interface and in Home Assistant, device info and the entity *Firmware version*; other builds show
+`dev+<commit>`), creates the tag, publishes the factory image (first flash) and the OTA image
 (updates) as a GitHub release, and mirrors the latest release to the branch `firmware`, from where the
 web interface installs updates (*Device › Firmware*, also automatically). The OTA password of the
 release comes from the repository secret `OTA_PASSWORD` (*Settings › Secrets and variables ›
