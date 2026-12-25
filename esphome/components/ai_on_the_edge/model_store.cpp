@@ -8,6 +8,8 @@
 
 #include <esp_heap_caps.h>
 #include <esp_rom_crc.h>
+#include <esp_timer.h>
+#include <miniz.h>  // tinfl in the ROM of the ESP32
 
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
@@ -24,8 +26,11 @@ namespace esphome::ai_on_the_edge {
 
 static const char *const TAG = "ai_on_the_edge.models";
 static constexpr uint32_t SECTOR = 0x1000;
-static constexpr uint32_t ANALOG_SLOT_SIZE = 0x30000;  // 192 kB: the analog models are up to 184 kB
 static constexpr size_t SD_MAX_MODEL = 1024 * 1024;
+static constexpr size_t MAX_RAW_MODEL = 1536 * 1024;  // decompressed, in PSRAM
+
+static uint32_t millis_() { return (uint32_t) (esp_timer_get_time() / 1000); }
+static uint32_t sector_up(uint32_t n) { return (n + SECTOR - 1) & ~(SECTOR - 1); }
 static const char *const SD_MOUNT = "/sdcard";
 
 static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
@@ -33,8 +38,32 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
 }
 
 static bool header_ok(const ModelHeader &h, int slot) {
-  return memcmp(h.magic, MODEL_MAGIC, 4) == 0 && h.version == MODEL_VERSION && h.slot == slot && h.size >= 8 &&
-         h.name[sizeof(h.name) - 1] == '\0';
+  if (memcmp(h.magic, MODEL_MAGIC, 4) != 0 || h.slot != slot || h.size < 8)
+    return false;
+  if (h.version == 1)  // 40 byte name: ends in the last byte of raw_crc32
+    return ((const char *) &h)[sizeof(ModelHeader) - 1] == '\0';
+  return h.version == 2 && h.name[sizeof(h.name) - 1] == '\0' && h.raw_size <= MAX_RAW_MODEL &&
+         (h.raw_size == 0 || h.raw_size >= 8);
+}
+
+std::string model_name(const ModelHeader &h) {
+  const char *p = h.name;
+  const size_t max = h.version == 1 ? 40 : sizeof(h.name);
+  return std::string(p, strnlen(p, max));
+}
+
+// Raw deflate (as CompressionStream("deflate-raw") of the browser) into out, which takes exactly
+// out_size bytes. The decompressor state (11 kB) is not put on the stack.
+static bool inflate(const uint8_t *in, size_t in_size, uint8_t *out, size_t out_size) {
+  auto *d = (tinfl_decompressor *) heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_8BIT);
+  if (d == nullptr)
+    return false;
+  tinfl_init(d);
+  size_t in_len = in_size, out_len = out_size;
+  const tinfl_status st =
+      tinfl_decompress(d, in, &in_len, out, out, &out_len, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  heap_caps_free(d);
+  return st == TINFL_STATUS_DONE && out_len == out_size;
 }
 
 const char *ModelStore::medium_name() const {
@@ -54,22 +83,50 @@ bool ModelStore::begin_flash(const char *label) {
     this->error_ = std::string("no partition '") + label + "' in the partition table";
     return false;
   }
-  const uint32_t total = this->partition_->size & ~(SECTOR - 1);
-  const uint32_t analog = std::min<uint32_t>(ANALOG_SLOT_SIZE, (total / 2) & ~(SECTOR - 1));
-  if (analog < 2 * SECTOR) {
+  this->total_ = this->partition_->size & ~(SECTOR - 1);
+  if (this->total_ < 4 * SECTOR) {
     this->error_ = "the models partition is too small";
     this->partition_ = nullptr;
     return false;
   }
-  this->slots_[0].offset = 0;
-  this->slots_[0].size = total - analog;
-  this->slots_[1].offset = total - analog;
-  this->slots_[1].size = analog;
   this->medium_ = ModelMedium::FLASH;
-  ESP_LOGI(TAG, "Model storage: partition '%s', %u kB (digit model up to %u kB, analog model up to %u kB)", label,
-           (unsigned) (total / 1024), (unsigned) (this->capacity(0) / 1024), (unsigned) (this->capacity(1) / 1024));
+  this->slots_[0].offset = 0;
+  this->slots_[0].present = this->read_header_(0, 0, &this->slots_[0].header);
+  this->locate_analog_();
+  ESP_LOGI(TAG, "Model storage: partition '%s', %u kB for both models (digit model up to %u kB, analog model up to %u kB now)",
+           label, (unsigned) (this->total_ / 1024), (unsigned) (this->capacity(0) / 1024),
+           (unsigned) (this->capacity(1) / 1024));
   return true;
 }
+
+bool ModelStore::read_header_(uint32_t offset, int slot, ModelHeader *h) const {
+  return offset + SECTOR <= this->total_ && esp_partition_read(this->partition_, offset, h, sizeof(*h)) == ESP_OK &&
+         header_ok(*h, slot) && offset + SECTOR + h->size <= this->total_;
+}
+
+// The analog model is wherever its header is: at the end (this firmware) or at 320 kB (older ones).
+// The last header found wins (moving writes the new one before the old one is erased).
+void ModelStore::locate_analog_() {
+  Slot &s = this->slots_[1];
+  s.present = false;
+  s.offset = this->total_;
+  const uint32_t from = this->slots_[0].present ? sector_up(this->end_of_(0)) : SECTOR;
+  ModelHeader h;
+  for (uint32_t at = from; at + 2 * SECTOR <= this->total_; at += SECTOR) {
+    if (this->read_header_(at, 1, &h)) {
+      s.offset = at;
+      s.header = h;
+      s.present = true;
+    }
+  }
+}
+
+uint32_t ModelStore::end_of_(int slot) const {
+  const Slot &s = this->slots_[slot];
+  return s.offset + SECTOR + s.header.size;
+}
+
+size_t ModelStore::total() const { return this->medium_ == ModelMedium::FLASH ? this->total_ : 0; }
 
 bool ModelStore::begin_sd_card() {
 #ifdef AIOTE_SD_CARD
@@ -101,8 +158,13 @@ bool ModelStore::begin_sd_card() {
 size_t ModelStore::capacity(int slot) const {
   if (slot < 0 || slot >= SLOTS)
     return 0;
-  if (this->medium_ == ModelMedium::FLASH)
-    return this->slots_[slot].size - SECTOR;
+  if (this->medium_ == ModelMedium::FLASH) {
+    // digit model: everything up to the analog model, which can be moved to the end;
+    // analog model: from the end down to the digit model
+    const Slot &other = this->slots_[1 - slot];
+    const uint32_t other_area = other.present ? sector_up(SECTOR + other.header.size) : 0;
+    return this->total_ > other_area + SECTOR ? this->total_ - other_area - SECTOR : 0;
+  }
   if (this->medium_ == ModelMedium::SD_CARD)
     return SD_MAX_MODEL;
   return 0;
@@ -133,8 +195,8 @@ bool ModelStore::load_slot_(int slot) {
   s.loaded = true;
   s.valid = false;
   if (this->medium_ == ModelMedium::FLASH) {
-    if (esp_partition_read(this->partition_, s.offset, &s.header, sizeof(s.header)) != ESP_OK ||
-        !header_ok(s.header, slot) || s.header.size > this->capacity(slot))
+    s.present = this->read_header_(s.offset, slot, &s.header);
+    if (!s.present)
       return false;
     const void *ptr = nullptr;
     esp_err_t err = esp_partition_mmap(this->partition_, s.offset + SECTOR, s.header.size, ESP_PARTITION_MMAP_DATA,
@@ -167,10 +229,31 @@ bool ModelStore::load_slot_(int slot) {
   }
   // a model that was changed outside (or damaged) is not used
   if (crc32_update(0, s.data, s.header.size) != s.header.crc32) {
-    ESP_LOGE(TAG, "Stored model %d (%s) has a wrong checksum, not used", slot, s.header.name);
+    ESP_LOGE(TAG, "Stored model %d (%s) has a wrong checksum, not used", slot, model_name(s.header).c_str());
     this->unload_slot_(slot);
     s.loaded = true;
     return false;
+  }
+  if (s.header.version >= 2 && s.header.raw_size != 0) {
+    // compressed: into PSRAM, the stored data is not needed any more
+    const uint32_t start = millis_();
+    auto *raw = (uint8_t *) heap_caps_aligned_alloc(16, s.header.raw_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const bool ok = raw != nullptr && inflate(s.data, s.header.size, raw, s.header.raw_size) &&
+                    crc32_update(0, raw, s.header.raw_size) == s.header.raw_crc32;
+    const bool present = s.present;
+    this->unload_slot_(slot);
+    s.loaded = true;
+    s.present = present;
+    if (!ok) {
+      heap_caps_free(raw);
+      ESP_LOGE(TAG, "Stored model %d (%s) cannot be decompressed%s, not used", slot, model_name(s.header).c_str(),
+               raw == nullptr ? " (no memory)" : "");
+      return false;
+    }
+    s.buffer = raw;
+    s.data = raw;
+    ESP_LOGI(TAG, "Model %d decompressed: %u -> %u bytes in %u ms", slot, (unsigned) s.header.size,
+             (unsigned) s.header.raw_size, (unsigned) (millis_() - start));
   }
   s.valid = true;
   return true;
@@ -184,7 +267,7 @@ bool ModelStore::get(int slot, const uint8_t **data, size_t *size, ModelHeader *
   if (data != nullptr)
     *data = s.data;
   if (size != nullptr)
-    *size = s.header.size;
+    *size = model_size(s.header);
   if (header != nullptr)
     *header = s.header;
   return true;
@@ -199,6 +282,49 @@ bool ModelStore::flash_erase_to_(uint32_t end, std::string *error) {
     }
     this->erased_to_ += SECTOR;
   }
+  return true;
+}
+
+// Copies the analog model to the end of the partition (through PSRAM). Without an overlap the new
+// copy is complete before the old header is erased; with one the model is lost if the power fails
+// in between (it can be uploaded again).
+bool ModelStore::move_analog_to_end_(std::string *error) {
+  Slot &a = this->slots_[1];
+  const ModelHeader h = a.header;
+  const uint32_t area = sector_up(SECTOR + h.size), from = a.offset, to = this->total_ - area;
+  if (to == from)
+    return true;
+  auto *buf = (uint8_t *) heap_caps_malloc(h.size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (buf == nullptr) {
+    *error = "no memory to move the analog model";
+    return false;
+  }
+  bool ok = esp_partition_read(this->partition_, from + SECTOR, buf, h.size) == ESP_OK &&
+            crc32_update(0, buf, h.size) == h.crc32;
+  if (!ok) {
+    heap_caps_free(buf);
+    *error = "the analog model cannot be read to move it";
+    return false;
+  }
+  this->unload_slot_(1);
+  const bool overlap = to < from + area;
+  if (overlap)
+    ok = esp_partition_erase_range(this->partition_, from, SECTOR) == ESP_OK;
+  ok = ok && esp_partition_erase_range(this->partition_, to, area) == ESP_OK &&
+       esp_partition_write(this->partition_, to + SECTOR, buf, h.size) == ESP_OK &&
+       esp_partition_write(this->partition_, to, &h, sizeof(h)) == ESP_OK;
+  heap_caps_free(buf);
+  if (ok && !overlap)
+    ok = esp_partition_erase_range(this->partition_, from, SECTOR) == ESP_OK;
+  a.offset = to;
+  a.present = this->read_header_(to, 1, &a.header);
+  a.loaded = false;
+  this->moved_ = true;
+  if (!ok || !a.present) {
+    *error = "moving the analog model failed (upload it again)";
+    return false;
+  }
+  ESP_LOGI(TAG, "Analog model moved from %u kB to %u kB", (unsigned) (from / 1024), (unsigned) (to / 1024));
   return true;
 }
 
@@ -220,10 +346,31 @@ bool ModelStore::write_begin(const ModelHeader &header, std::string *error) {
     *error = buf;
     return false;
   }
+  if (model_size(header) > MAX_RAW_MODEL) {
+    *error = "model too large for the memory";
+    return false;
+  }
   this->unload_slot_(slot);
   Slot &s = this->slots_[slot];
   if (this->medium_ == ModelMedium::FLASH) {
+    const uint32_t area = sector_up(SECTOR + header.size);
+    if (slot == 0) {
+      // the digit model grows from the start: make room by moving the analog model to the end
+      const Slot &analog = this->slots_[1];
+      if (analog.present && analog.offset < area && !this->move_analog_to_end_(error))
+        return false;
+      s.offset = 0;
+    } else {
+      // the analog model ends at the end of the partition; the previous one is gone from now on
+      if (s.present && esp_partition_erase_range(this->partition_, s.offset, SECTOR) != ESP_OK) {
+        *error = "erasing the flash failed";
+        return false;
+      }
+      s.present = false;
+      s.offset = this->total_ - area;
+    }
     // the header sector first: the slot is invalid from now until write_end
+    s.present = false;
     this->erased_to_ = s.offset;
     if (!this->flash_erase_to_(s.offset + SECTOR, error))
       return false;
@@ -307,6 +454,7 @@ bool ModelStore::write_end(std::string *error) {
       this->write_abort();
       return false;
     }
+    s.present = true;
   } else {
     FILE *f = (FILE *) this->file_;
     this->file_ = nullptr;
@@ -325,10 +473,14 @@ bool ModelStore::write_end(std::string *error) {
   this->write_slot_ = -1;
   s.loaded = false;
   if (!this->load_slot_(slot)) {
-    *error = "the stored model cannot be read back";
+    // e.g. a compressed model that does not decompress: not kept
+    *error = "the stored model cannot be read back (or decompressed)";
+    std::string ignored;
+    this->erase(slot, &ignored);
     return false;
   }
-  ESP_LOGI(TAG, "Model %d stored: %s, %u bytes", slot, s.header.name, (unsigned) s.header.size);
+  ESP_LOGI(TAG, "Model %d stored: %s, %u bytes%s", slot, model_name(s.header).c_str(), (unsigned) s.header.size,
+           s.header.version >= 2 && s.header.raw_size != 0 ? " (compressed)" : "");
   return true;
 }
 
@@ -358,11 +510,15 @@ bool ModelStore::erase(int slot, std::string *error) {
   this->unload_slot_(slot);
   this->slots_[slot].loaded = true;
   if (this->medium_ == ModelMedium::FLASH) {
-    esp_err_t err = esp_partition_erase_range(this->partition_, this->slots_[slot].offset, SECTOR);
-    if (err != ESP_OK) {
-      *error = esp_err_to_name(err);
-      return false;
+    Slot &s = this->slots_[slot];
+    if (s.present || s.offset + SECTOR <= this->total_) {
+      esp_err_t err = esp_partition_erase_range(this->partition_, s.offset, SECTOR);
+      if (err != ESP_OK) {
+        *error = esp_err_to_name(err);
+        return false;
+      }
     }
+    s.present = false;
   } else {
     remove(this->sd_path_(slot, false).c_str());
   }
