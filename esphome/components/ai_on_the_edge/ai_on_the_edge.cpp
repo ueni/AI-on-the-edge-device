@@ -632,8 +632,9 @@ void AiOnTheEdge::camera_gate_loop_() {
 
 #if defined(USE_ESP32_VARIANT_ESP32)
 // Undocumented sensor of the original ESP32 (ROM/PHY), as ESPHome's internal_temperature reads it:
-// degrees Fahrenheit, 128 when there is no value. Rough (several degrees), but shows a trend.
-extern "C" uint8_t temprature_sens_read();
+// degrees Fahrenheit, 128 when there is no value. Rough (several degrees), but shows a trend. Weak:
+// it is in the PHY library, which builds without WiFi (QEMU emulation) do not link.
+extern "C" uint8_t temprature_sens_read() __attribute__((weak));
 #endif
 
 void AiOnTheEdge::temperature_loop_() {
@@ -642,6 +643,8 @@ void AiOnTheEdge::temperature_loop_() {
     return;
   this->temperature_at_ = now == 0 ? 1 : now;
 #if defined(USE_ESP32_VARIANT_ESP32)
+  if (temprature_sens_read == nullptr)
+    return;
   const uint8_t raw = temprature_sens_read();
   this->temperature_ = raw != 128 ? (raw - 32) / 1.8f : NAN;
 #endif
@@ -1424,6 +1427,9 @@ bool AiOnTheEdge::decode_image_() {
   return true;
 }
 
+#ifdef AIOTE_PROFILE
+void profile_log();
+#endif
 bool AiOnTheEdge::run_pipeline_() {
   // times_ is written here and read by loop() only after the state changed to DONE/FAILED
   uint32_t t = millis();
@@ -1470,6 +1476,9 @@ bool AiOnTheEdge::run_pipeline_() {
   if (!this->run_model_(this->digit_model_.get(), true))
     return false;
   lap(this->times_.digits);
+#ifdef AIOTE_PROFILE
+  profile_log();
+#endif
   this->set_status_("reading analog pointers");
   if (!this->run_model_(this->analog_model_.get(), false))
     return false;

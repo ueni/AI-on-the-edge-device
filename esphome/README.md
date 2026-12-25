@@ -516,13 +516,22 @@ Measured on an ESP32-CAM (ESP32-D0WD-V3, 240 MHz, PSRAM 80 MHz) with 8 digits
 * The camera picture is decoded with Espressif's `esp_new_jpeg`: 640x480 in 175–190 ms instead of
   410 ms (same pixels within rounding, checked on the device).
 * The flash is on for 500 ms before the picture instead of 2 s (see *Flash light*).
-
-A reading on the test device now takes about 4 s instead of 6 s (wait 0.58 s, decode 0.19 s,
-rotation 0.36 s, digits 2.4 s, dials 0.12 s).
+* The batch normalization after every convolution (MUL and ADD by one value per channel) and
+  LeakyReLU (`elementwise.cpp`): TFLite ran them through its generic broadcasting code on one core.
+  Now MUL/ADD go pixel by pixel through ESP-NN's element-wise routine and LeakyReLU is a table of
+  the 256 results, computed by TFLite's own function, all on both cores. Bit-identical (checked
+  layer by layer against TFLite's kernels on the device, `AIOTE_ELEMENTWISE_VERIFY`); the five
+  digits take 0.4 s less (MUL 204 → 113 ms, ADD 405 → 211 ms, LeakyReLU 177 → 60 ms).
 * The ESP32 has no LP core for this: its ULP coprocessor cannot reach PSRAM or the camera.
 
-The remaining time of a digit is about 60% convolution and 40% element-wise operations
-(the batch normalization MUL/ADD with broadcasting, LeakyReLU) in TFLite's reference kernels.
+A reading on the test device now takes about 3.5 s instead of 6 s (wait 0.58 s, decode 0.19 s,
+rotation 0.37 s, 5 digits 2.0 s, 1 dial 0.12 s).
+
+Of the digits, three quarters are now convolution (1.5 s for five). The element-wise layers are
+limited by the memory access: the tensors are in PSRAM (the digit model needs 87 kB, the largest
+free internal block is about 77 kB). A lookup table per channel for MUL/ADD saved only 45 ms
+for 12 kB of internal RAM, which WiFi needs, and was dropped. `AIOTE_PROFILE` logs the time per
+operator type after each reading.
 
 ## Tests
 
