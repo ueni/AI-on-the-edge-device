@@ -13,6 +13,7 @@
 
 #if defined(USE_ESP32) && defined(USE_WIFI)
 
+#include <atomic>
 #include <string>
 
 #include "esphome/components/json/json_util.h"
@@ -61,6 +62,8 @@ class WifiSetup : public Component, public AsyncWebHandler {
   void apply_(const WifiRequest &req);
   void update_json_();
   bool captive_(AsyncWebServerRequest *request) const;
+  static void on_disconnected_(void *arg, const char *base, int32_t id, void *data);
+  static void on_sta_start_(void *arg, const char *base, int32_t id, void *data);
 
   AiOnTheEdge *parent_{nullptr};
   web_server_base::WebServerBase *web_base_{nullptr};
@@ -74,6 +77,10 @@ class WifiSetup : public Component, public AsyncWebHandler {
   uint8_t min_auth_{1};
   bool hidden_applied_{false};
   uint32_t ap_protocol_check_{0};
+  // why the last connection attempt failed (WiFi event task writes, main loop reads)
+  std::atomic<uint8_t> fail_reason_{0};
+  std::atomic<int8_t> fail_rssi_{0};
+  std::atomic<uint32_t> fail_count_{0};
   bool restarting_{false};
   uint32_t last_json_{0};
 

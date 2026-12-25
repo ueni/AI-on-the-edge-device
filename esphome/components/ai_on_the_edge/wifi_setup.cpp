@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 
+#include <esp_event.h>
 #include <esp_wifi.h>
 #include <nvs.h>
 
@@ -109,9 +110,55 @@ void WifiSetup::setup() {
     wifi->set_ap(ap);
   }
 
+  // Why connecting fails, for the web interface (wrong password and weak signal look alike in the log)
+  esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &WifiSetup::on_disconnected_, this);
+  esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START, &WifiSetup::on_sta_start_, this);
+
   // Before the captive portal adds its handler (it answers every GET while the access point runs)
   this->web_base_->init();
   this->web_base_->add_handler(this);
+}
+
+// Station with 802.11b/g (see loop()): set when the driver starts, before the first attempt
+void WifiSetup::on_sta_start_(void *arg, const char *base, int32_t id, void *data) {
+  const esp_err_t err = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G);
+  if (err != ESP_OK)
+    ESP_LOGW(TAG, "Network protocol: %s", esp_err_to_name(err));
+}
+
+void WifiSetup::on_disconnected_(void *arg, const char *base, int32_t id, void *data) {
+  auto *self = static_cast<WifiSetup *>(arg);
+  const auto *ev = static_cast<const wifi_event_sta_disconnected_t *>(data);
+  if (ev->reason == WIFI_REASON_ASSOC_LEAVE)
+    return;  // disconnected on purpose (scan, restart)
+  self->fail_reason_ = ev->reason;
+  self->fail_rssi_ = ev->rssi;
+  self->fail_count_++;
+}
+
+// The failure in words; wrong password and weak signal give the same reason codes
+static const char *fail_text(uint8_t reason) {
+  switch (reason) {
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE:
+      return "key exchange failed: wrong password, or the signal is too weak";
+    case WIFI_REASON_NO_AP_FOUND:
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+      return "network not found (out of range, or the encryption setting does not match)";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_AUTH_EXPIRE:
+    case WIFI_REASON_ASSOC_FAIL:
+    case WIFI_REASON_CONNECTION_FAIL:
+    case WIFI_REASON_BEACON_TIMEOUT:
+      return "the router did not answer: the signal is too weak";
+    case WIFI_REASON_ASSOC_TOOMANY:
+      return "the router accepts no more devices";
+    default:
+      return "connection lost";
+  }
 }
 
 void WifiSetup::dump_config() {
@@ -138,21 +185,24 @@ void WifiSetup::loop() {
     }
   }
 
-  // Access point without 802.11n: a new client got the fast HT rates first, which the camera's
-  // interference hits hardest; until the rate control had stepped down the first seconds were lost
-  // (no DHCP answer for 10-60 s). 54 Mbit/s are plenty for this device. Checked again whenever
-  // the access point is (re)started.
+  // 802.11b/g without n, on the access point and on the network: the fast HT rates fail first
+  // under the camera's interference and with a weak signal; until the rate control had stepped down
+  // the first seconds were lost (a new client on the access point got no DHCP answer for 10-60 s).
+  // 54 Mbit/s are plenty for this device. Checked again whenever WiFi is (re)started; set on the
+  // station when the driver starts, before it connects (on_sta_start_).
   const uint32_t now = millis();
   if (now - this->ap_protocol_check_ > 1000) {
     this->ap_protocol_check_ = now;
     wifi_mode_t mode;
     uint8_t protocol;
     constexpr uint8_t BG = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G;
-    if (esp_wifi_get_mode(&mode) == ESP_OK && (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA) &&
-        esp_wifi_get_protocol(WIFI_IF_AP, &protocol) == ESP_OK && protocol != BG) {
-      const esp_err_t err = esp_wifi_set_protocol(WIFI_IF_AP, BG);
-      if (err != ESP_OK)
-        ESP_LOGW(TAG, "Access point protocol: %s", esp_err_to_name(err));
+    if (esp_wifi_get_mode(&mode) == ESP_OK) {
+      if ((mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA) && esp_wifi_get_protocol(WIFI_IF_AP, &protocol) == ESP_OK &&
+          protocol != BG) {
+        const esp_err_t err = esp_wifi_set_protocol(WIFI_IF_AP, BG);
+        if (err != ESP_OK)
+          ESP_LOGW(TAG, "Access point protocol: %s", esp_err_to_name(err));
+      }
     }
   }
 
@@ -242,6 +292,9 @@ void WifiSetup::update_json_() {
     doc["ssid"] = wifi->wifi_ssid_to(std::span<char, wifi::SSID_BUFFER_SIZE>(buf, wifi::SSID_BUFFER_SIZE));
     doc["rssi"] = wifi->wifi_rssi();
     doc["channel"] = wifi->get_wifi_channel();
+    uint8_t protocol = 0;
+    if (esp_wifi_get_protocol(WIFI_IF_STA, &protocol) == ESP_OK)
+      doc["protocol"] = (protocol & WIFI_PROTOCOL_11N) ? "802.11b/g/n" : "802.11b/g";
   }
   doc["hostname"] = App.get_name();
   doc["hostname_default"] = this->default_name_;
@@ -262,6 +315,13 @@ void WifiSetup::update_json_() {
   cfg["hidden"] = this->hidden_;
   cfg["min_auth"] = min_auth_name(this->min_auth_);
   doc["restarting"] = this->restarting_;
+  if (!connected && this->fail_count_.load() != 0) {
+    JsonObject f = doc["last_failure"].to<JsonObject>();
+    f["reason"] = fail_text(this->fail_reason_.load());
+    f["code"] = this->fail_reason_.load();
+    f["rssi"] = this->fail_rssi_.load();
+    f["count"] = this->fail_count_.load();
+  }
 
   // Networks of the last scan: each SSID once, strongest first
   struct Net {

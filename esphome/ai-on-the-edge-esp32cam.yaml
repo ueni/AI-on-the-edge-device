@@ -71,6 +71,13 @@ wifi:
   # Optional: a network built into the firmware (the one set in the web interface takes precedence)
   # ssid: !secret wifi_ssid
   # password: !secret wifi_password
+  # Weak links (the ESP32-CAM antenna is small): the radio never sleeps (with "light" it misses
+  # packets between the beacons of the router) and sends at full power. In a mesh (e.g. FRITZ!Box
+  # Mesh) the device moves every 5 min to an access point that is clearly (10 dB) stronger; the
+  # ESP32 has 2.4 GHz only. 802.11k/v (enable_btm/enable_rrm) is off: with it the connection
+  # attempts hung ("sta is connecting, cannot set config").
+  power_save_mode: none
+  output_power: 20dB
   ap: {}
     # Optional password of the access point (8+ characters); without it the access point is open
     # password: !secret fallback_password
