@@ -1,6 +1,7 @@
 #ifdef USE_ESP32
 
 #include "ai_on_the_edge.h"
+#include "parallel.h"
 
 #include <cinttypes>
 #include <cmath>
@@ -21,6 +22,9 @@
 #include <esp_pm.h>
 #endif
 #include <img_converters.h>
+#ifdef AIOTE_NEW_JPEG
+#include "esp_jpeg_dec.h"
+#endif
 #include <nvs.h>
 #ifdef AIOTE_ESP32_CAMERA
 #include <esp_camera.h>
@@ -626,6 +630,26 @@ void AiOnTheEdge::camera_gate_loop_() {
 #endif
 }
 
+#if defined(USE_ESP32_VARIANT_ESP32)
+// Undocumented sensor of the original ESP32 (ROM/PHY), as ESPHome's internal_temperature reads it:
+// degrees Fahrenheit, 128 when there is no value. Rough (several degrees), but shows a trend. Weak:
+// it is in the PHY library, which builds without WiFi (QEMU emulation) do not link.
+extern "C" uint8_t temprature_sens_read() __attribute__((weak));
+#endif
+
+void AiOnTheEdge::temperature_loop_() {
+  const uint32_t now = millis();
+  if (this->temperature_at_ != 0 && now - this->temperature_at_ < 10000)
+    return;
+  this->temperature_at_ = now == 0 ? 1 : now;
+#if defined(USE_ESP32_VARIANT_ESP32)
+  if (temprature_sens_read == nullptr)
+    return;
+  const uint8_t raw = temprature_sens_read();
+  this->temperature_ = raw != 128 ? (raw - 32) / 1.8f : NAN;
+#endif
+}
+
 void AiOnTheEdge::reduce_camera_emi_() {
 #ifdef AIOTE_ESP32_CAMERA
   // The clock to the sensor (20 MHz): default drive about 20 mA, 5 mA is plenty for the short line
@@ -714,9 +738,11 @@ void AiOnTheEdge::setup() {
   }
 #endif
 
-  // Run the image processing in its own low priority task, so that the main loop stays responsive.
+  // Run the image processing in its own task on core 1 (core 0: WiFi), at the priority of the main loop:
+  // both get their share of the core (the pipeline yields between steps). At the idle priority it got
+  // only the time the main loop and the idle task left.
   const BaseType_t core = portNUM_PROCESSORS > 1 ? 1 : 0;
-  if (xTaskCreatePinnedToCore(processing_task_, "ai_on_the_edge", 16384, this, tskIDLE_PRIORITY, &this->task_,
+  if (xTaskCreatePinnedToCore(processing_task_, "ai_on_the_edge", 16384, this, 1, &this->task_,
                               core) != pdPASS) {
     ESP_LOGE(TAG, "Could not create the processing task");
     this->mark_failed();
@@ -960,6 +986,7 @@ void AiOnTheEdge::loop() {
   this->network_.loop();
   this->live_loop_();
   this->camera_gate_loop_();
+  this->temperature_loop_();
   if (this->restart_pending_.exchange(false)) {
     ESP_LOGI(TAG, "Restart requested in the web interface");
     this->set_timeout(500, []() { App.safe_reboot(); });
@@ -1162,6 +1189,9 @@ void AiOnTheEdge::resources_json_(JsonObject out) {
   if (httpd != nullptr)
     stack["web_server"] = uxTaskGetStackHighWaterMark(httpd);
   out["uptime_s"] = millis_64() / 1000;
+  const float temp = this->temperature_.load();
+  if (!std::isnan(temp))
+    out["temp_c"] = std::round(temp * 10) / 10;
   out["reset_reason"] = this->reset_reason_;
 }
 
@@ -1245,12 +1275,14 @@ void AiOnTheEdge::performance_json_(JsonObject out) {
 
 void AiOnTheEdge::log_resources_() {
   TaskHandle_t httpd = xTaskGetHandle("httpd");
-  ESP_LOGD(TAG, "Memory: internal %u kB free (min %u kB), PSRAM %u kB free (min %u kB); stack left: processing %u, loop %u, web server %d bytes",
+  TaskHandle_t core0 = xTaskGetHandle("aiote_core0");
+  ESP_LOGD(TAG, "Memory: internal %u kB free (min %u kB), PSRAM %u kB free (min %u kB); stack left: processing %u, core 0 worker %d, loop %u, web server %d bytes",
            (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
            (unsigned) (heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
            (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
            (unsigned) (heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
            (unsigned) (this->task_ ? uxTaskGetStackHighWaterMark(this->task_) : 0),
+           core0 ? (int) uxTaskGetStackHighWaterMark(core0) : -1,
            (unsigned) (this->loop_task_ ? uxTaskGetStackHighWaterMark(this->loop_task_) : 0),
            httpd ? (int) uxTaskGetStackHighWaterMark(httpd) : -1);
 }
@@ -1287,6 +1319,7 @@ void AiOnTheEdge::finish_round_() {
 
 void AiOnTheEdge::processing_task_(void *arg) {
   auto *self = static_cast<AiOnTheEdge *>(arg);
+  parallel_start();  // second core for the models and the rotation (worker on core 0, same priority)
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     if (self->state_.load() != FlowState::PROCESSING)
@@ -1294,10 +1327,46 @@ void AiOnTheEdge::processing_task_(void *arg) {
     self->error_.clear();
     bool ok = self->run_pipeline_();
     self->duration_ = millis() - self->start_time_;
-    ESP_LOGD(TAG, "Pipeline finished in %" PRIu32 " ms", self->duration_);
+    const StageTimes &t = self->times_;
+    ESP_LOGD(TAG,
+             "Pipeline finished in %" PRIu32 " ms (decode %" PRIu32 ", rotate %" PRIu32 ", align %" PRIu32
+             ", digits %" PRIu32 ", analogs %" PRIu32 ")",
+             self->duration_, t.decode, t.rotate, t.align, t.digits, t.analogs);
     self->state_ = ok ? FlowState::DONE : FlowState::FAILED;
+    // The result goes out now; the picture for the web interface follows (image_seq tells the page).
+    // A new reading waits for it: its notification stays pending until this task takes it.
+    if (self->encode_pending_) {
+      self->encode_pending_ = false;
+      const uint32_t start = millis();
+      self->encode_debug_image_();
+      self->times_.encode = millis() - start;
+      self->image_seq_++;
+      self->status_dirty_ = true;
+    }
   }
 }
+
+#ifdef AIOTE_NEW_JPEG
+// JPEG to R, G, B (the order of fmt2rgb888) into out (16-byte aligned, width * height * 3 bytes)
+static bool decode_jpeg_rgb888(const uint8_t *data, size_t len, uint8_t *out, size_t out_size) {
+  jpeg_dec_config_t config = DEFAULT_JPEG_DEC_CONFIG();
+  config.output_type = JPEG_PIXEL_FORMAT_RGB888;
+  jpeg_dec_handle_t dec = nullptr;
+  if (jpeg_dec_open(&config, &dec) != JPEG_ERR_OK)
+    return false;
+  jpeg_dec_io_t io{};
+  jpeg_dec_header_info_t info{};
+  io.inbuf = const_cast<uint8_t *>(data);
+  io.inbuf_len = len;
+  bool ok = jpeg_dec_parse_header(dec, &io, &info) == JPEG_ERR_OK && (size_t) info.width * info.height * 3 <= out_size;
+  if (ok) {
+    io.outbuf = out;
+    ok = jpeg_dec_process(dec, &io) == JPEG_ERR_OK;
+  }
+  jpeg_dec_close(dec);
+  return ok;
+}
+#endif
 
 bool AiOnTheEdge::decode_image_() {
   // Keep a reference instead of holding the lock during the decode: the buffer is not written while
@@ -1318,15 +1387,49 @@ bool AiOnTheEdge::decode_image_() {
     this->error_ = "out of memory for the image";
     return false;
   }
+#ifdef AIOTE_NEW_JPEG
+  // Espressif's optimized decoder (esp_new_jpeg): about twice as fast as the one of esp32-camera
+  if (!decode_jpeg_rgb888(jpeg.get(), len, this->image_.data(), this->image_.size())) {
+    this->error_ = "JPEG decoding failed";
+    return false;
+  }
+#ifdef AIOTE_JPEG_VERIFY
+  {
+    auto *ref = (uint8_t *) heap_caps_malloc(this->image_.size(), MALLOC_CAP_SPIRAM);
+    if (ref != nullptr && fmt2rgb888(jpeg.get(), len, PIXFORMAT_JPEG, ref)) {
+      uint64_t same = 0, swapped = 0;
+      const uint8_t *a = this->image_.data();
+      for (size_t i = 0; i + 2 < this->image_.size(); i += 3) {
+        same += std::abs(a[i] - ref[i]) + std::abs(a[i + 2] - ref[i + 2]);
+        swapped += std::abs(a[i] - ref[i + 2]) + std::abs(a[i + 2] - ref[i]);
+      }
+      const uint32_t t0 = millis();
+      fmt2rgb888(jpeg.get(), len, PIXFORMAT_JPEG, ref);
+      const uint32_t t_old = millis() - t0;
+      const uint32_t t1 = millis();
+      decode_jpeg_rgb888(jpeg.get(), len, this->image_.data(), this->image_.size());
+      const uint32_t t_new = millis() - t1;
+      const double n = this->image_.size() / 3.0 * 2;
+      ESP_LOGI(TAG, "JPEG check: mean diff %.2f (R/B swapped %.2f), old %u ms, new %u ms", same / n, swapped / n,
+               (unsigned) t_old, (unsigned) t_new);
+    }
+    heap_caps_free(ref);
+  }
+#endif
+#else
   if (!fmt2rgb888(jpeg.get(), len, PIXFORMAT_JPEG, this->image_.data())) {
     this->error_ = "JPEG decoding failed";
     return false;
   }
+#endif
   // Note: fmt2rgb888 of esp32-camera 2.x returns R, G, B, as the models expect (verified in the QEMU
   // emulation: red pointers stay red). fmt2jpg on the other hand expects B, G, R (encode_debug_image_).
   return true;
 }
 
+#ifdef AIOTE_PROFILE
+void profile_log();
+#endif
 bool AiOnTheEdge::run_pipeline_() {
   // times_ is written here and read by loop() only after the state changed to DONE/FAILED
   uint32_t t = millis();
@@ -1366,15 +1469,16 @@ bool AiOnTheEdge::run_pipeline_() {
   }
   lap(this->times_.align);
 
-  this->set_status_("encoding image");
-  this->encode_debug_image_();
-  lap(this->times_.encode);
-  vTaskDelay(1);
+  // The picture for the web interface is encoded after the result (processing_task_)
+  this->encode_pending_ = true;
 
   this->set_status_("reading digits");
   if (!this->run_model_(this->digit_model_.get(), true))
     return false;
   lap(this->times_.digits);
+#ifdef AIOTE_PROFILE
+  profile_log();
+#endif
   this->set_status_("reading analog pointers");
   if (!this->run_model_(this->analog_model_.get(), false))
     return false;
@@ -1454,6 +1558,7 @@ void AiOnTheEdge::update_status_json_() {
   doc["interval_s"] = this->get_update_interval() / 1000;
   doc["interval_default_s"] = this->yaml_interval_ms_ / 1000;
   doc["duration_ms"] = this->duration_;
+  doc["image_seq"] = this->image_seq_.load();
   // error_ is owned by the processing task while a picture is processed
   doc["error"] = this->state_.load() == FlowState::PROCESSING ? std::string() : this->error_;
   doc["image_width"] = this->image_.width();

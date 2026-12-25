@@ -44,10 +44,10 @@
       "problemMatcher": []
     },
     {
-      "label": "USB: flash factory image (safe speed)",
+      "label": "USB: flash factory image with the default models (safe speed)",
       "detail": "esptool at 115200 baud: bootloader, partition table and app; needed once for the new partition table",
       "type": "shell",
-      "command": "PORT=$(tools/serial-port.sh) && python3 -m esptool --chip esp32 --port \"$PORT\" --baud 115200 write-flash 0x0 \"../.build/ai-meter/build/firmware.factory.bin\"",
+      "command": "PORT=$(tools/serial-port.sh) && python3 tools/models_image.py ../.build/models.bin models/dig-cont_0900_s3_q.tflite models/ana-cont_1500_s2_q.tflite && python3 -m esptool --chip esp32 --port \"$PORT\" --baud 115200 write-flash 0x0 \"../.build/ai-meter/build/firmware.factory.bin\" 0x380000 ../.build/models.bin",
       "problemMatcher": []
     },
     {

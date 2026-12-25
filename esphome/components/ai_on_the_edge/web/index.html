@@ -220,6 +220,7 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
   <label class="switch" title="Dark mode"><input type="checkbox" id="dark"> Dark</label>
   <label class="switch" title="Camera settings, diagnostics and all options"><input type="checkbox" id="expert"> Expert</label>
   <button class="btn small upd" id="updBadge" hidden>Update</button>
+  <span class="muted small" id="mcuTemp" hidden title="Temperature of the microcontroller (rough, ±5 °C)"></span>
   <span class="pill" id="pill">connecting…</span>
   <button class="btn primary" id="btnRead" title="Take a picture and read the meter (uses the saved settings)">Read now</button>
 </header>
@@ -1304,14 +1305,20 @@ async function poll() {
   try {
     S.status = await (await api("/status")).json();
     if (!S.cfg || S.markersMissing) reloadConfig();
+    const tc = S.status.heap && S.status.heap.temp_c;
+    $("mcuTemp").hidden = tc == null; if (tc != null) $("mcuTemp").textContent = `${Math.round(tc)} °C`;
     const p = $("pill"), busy = S.status.busy;
     p.className = "pill" + (busy || S.status.live ? " busy" : S.status.status === "failed" ? " failed" : "");
     p.textContent = busy ? S.status.status + "…" : S.status.live ? "Live picture" : S.status.error ? "Error: " + S.status.error : "Ready";
     $("btnRead").disabled = busy || S.status.live;
     if (S.status.rounds !== S.rounds) {
       if (S.rounds >= 0) S.lastSeen = Date.now();
-      S.rounds = S.status.rounds; await loadImages();
-    } else if (!drag) renderOverview();
+      S.rounds = S.status.rounds;
+    }
+    // The picture follows the result (image_seq); older firmware: with the reading
+    const seq = S.status.image_seq ?? S.status.rounds;
+    if (seq !== S.imageSeq) { S.imageSeq = seq; await loadImages(); }
+    else if (!drag) renderOverview();
     if (S.page === "setup" && S.step !== "reading" && !drag) renderSteps();
     if (S.page === "device" && !D.busy && !D.netDirty && !D.restarting && Date.now() - (D.at || 0) > 9000) { D.at = Date.now(); loadDevice(); }
   } catch (e) {
@@ -1436,7 +1443,7 @@ function uploadModel(slot) {
 async function resetModel(slot) {
   if (D.confirmReset !== slot) { D.confirmReset = slot; renderDevice(); return; }
   D.confirmReset = -1;
-  try { await api(`/model/${SLOT_KEY[slot]}/delete`, { json: {} }); toast("The built-in model is used again"); }
+  try { await api(`/model/${SLOT_KEY[slot]}/delete`, { json: {} }); toast(D.info.models[SLOT_KEY[slot]].builtin ? "The built-in model is used again" : "Model removed"); }
   catch (e) { toast(e.message, true); }
   setTimeout(loadDevice, 800);
 }
@@ -1450,7 +1457,9 @@ function modelSlot(slot) {
       up && [h("span", {}, "Uploaded"), h("span", {}, `${up.type}, ${up.input_width}×${up.input_height}, ${kb(up.size)}`)],
       bi && [h("span", {}, "Built in"), h("span", {}, `${bi.name}, ${kb(bi.size)}`)],
       m.storage !== "none" && [h("span", {}, "Space"), h("span", {}, `up to ${kb(o.capacity)}`)]),
-    m.storage !== "none" && field("Replace with", "Checked here before the upload", h("select", { disabled: D.busy, onchange: (e) => chooseModel(slot, e.target.value) },
+    o.active === "none" && h("div", { class: "msg warn" }, `No ${slot ? "dial" : "digit"} model on the device. Choose one below – recommended: `,
+      h("b", {}, MODEL_CATALOG.find((c) => c[1] === slot)[0].replace(".tflite", "")), " – and upload it."),
+    m.storage !== "none" && field(o.active === "none" ? "Load" : "Replace with", "Checked here before the upload", h("select", { disabled: D.busy, onchange: (e) => chooseModel(slot, e.target.value) },
       h("option", { value: "" }, "Choose…"),
       h("optgroup", { label: "Models of AI-on-the-edge (GitHub)" }, MODEL_CATALOG.filter((c) => c[1] === slot).map(([f, , d]) =>
         h("option", { value: f, selected: p && p.name === f }, f.replace(".tflite", "") + (d ? ` – ${d}` : "")))),
@@ -1464,7 +1473,7 @@ function modelSlot(slot) {
       p && p.info && !p.err && h("button", { class: "btn primary small", disabled: D.busy || m.busy, title: m.busy ? "Wait until the reading is done" : "",
         onclick: () => uploadModel(slot) }, "Upload to device"),
       up && h("button", { class: "btn small" + (D.confirmReset === slot ? " primary" : ""), disabled: D.busy, onclick: () => resetModel(slot) },
-        D.confirmReset === slot ? "Click again to confirm" : "Use built-in model")));
+        D.confirmReset === slot ? "Click again to confirm" : bi ? "Use built-in model" : "Remove model")));
 }
 function renderModels() {
   const m = D.info.models;

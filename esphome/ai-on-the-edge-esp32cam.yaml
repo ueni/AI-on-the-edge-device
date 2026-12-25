@@ -36,6 +36,9 @@ esp32:
   partitions: partitions-4mb-models.csv
   framework:
     type: esp-idf
+    advanced:
+      # compiled for speed (-O2) instead of size (-Os); fits because the models are not built in
+      compiler_optimization: PERF
 
 # The image processing needs the 4 MB PSRAM of the ESP32-CAM
 psram:
@@ -138,8 +141,10 @@ esp32_camera:
   jpeg_quality: 10
   vertical_flip: false
   horizontal_mirror: false
-  # Wait with the flash on before the picture (also adjustable in the web interface, expert mode)
-  capture_delay: 2s
+  # Wait with the flash on before the picture (also adjustable in the web interface, expert mode):
+  # the exposure has settled after 0.3 s (measured brightness after 0.3/0.6/1/1.5/2 s:
+  # 160.6/159.8/159.7/159.6/159.6). 2 s cost 1.5 s per reading.
+  capture_delay: 500ms
 
 ai_on_the_edge:
   id: meter_reader
@@ -150,7 +155,7 @@ ai_on_the_edge:
   # WiFi transmit power while the flash is on (against brownouts on weak supplies; 0dBm: off)
   flash_tx_power: 8.5dBm
   update_interval: 5min
-  # Models uploaded in the web interface (Device) replace the built-in ones below.
+  # Where the models are stored (also the ones uploaded in the web interface, Device > Models):
   # flash: "models" partition (see esp32: partitions), or sd_card: SD card slot (1-bit mode)
   model_storage: flash
   # Access point for the first WiFi setup and default host name ({name}: name above, {mac}: last
@@ -163,11 +168,15 @@ ai_on_the_edge:
   # network:
   #   dns1: 192.168.1.1
   #   dns2: 1.1.1.1
-  digit_model:
-    file: models/dig-cont_0900_s3_q.tflite
-    good_threshold: 0.5
-  analog_model:
-    file: models/ana-cont_1500_s2_q.tflite
+  # The models live in the "models" partition, not in the firmware (369 kB: without them the
+  # firmware fits with -O2). The first flash over USB writes the default ones (factory image of the
+  # release, or the VS Code task); otherwise load them in the web interface (Device > Models).
+  # Built in instead (369 kB: the firmware then only fits without compiler_optimization: PERF):
+  # digit_model:
+  #   file: models/dig-cont_0900_s3_q.tflite
+  #   good_threshold: 0.5
+  # analog_model:
+  #   file: models/ana-cont_1500_s2_q.tflite
   meters:
     - id: main_meter
       name: main

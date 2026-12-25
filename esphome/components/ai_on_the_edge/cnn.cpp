@@ -1,14 +1,21 @@
 #ifdef USE_ESP32
 
 #include "cnn.h"
+#include "conv.h"
+#include "elementwise.h"
 
 #include <cmath>
+#include <cstring>
 
 #include "esphome/core/log.h"
 
 #include <tensorflow/lite/micro/micro_interpreter.h>
 #include <tensorflow/lite/micro/micro_mutable_op_resolver.h>
 #include <tensorflow/lite/schema/schema_generated.h>
+#ifdef AIOTE_PROFILE
+#include <esp_timer.h>
+#include <tensorflow/lite/micro/micro_profiler_interface.h>
+#endif
 
 namespace esphome::ai_on_the_edge {
 
@@ -19,6 +26,7 @@ using OpResolver = tflite::MicroMutableOpResolver<12>;
 static OpResolver &get_resolver() {
   static OpResolver *resolver = nullptr;
   if (resolver == nullptr) {
+    conv_kernel_link();  // CONV_2D: the kernel of conv.cpp instead of ESP-NN's generic one
     resolver = new OpResolver();  // NOLINT(cppcoreguidelines-owning-memory)
     // Same operators as CTfLiteClass::MakeStaticResolver of the original firmware (+ a few spares)
     resolver->AddFullyConnected();
@@ -27,15 +35,56 @@ static OpResolver &get_resolver() {
     resolver->AddConv2D();
     resolver->AddMaxPool2D();
     resolver->AddQuantize();
-    resolver->AddMul();
-    resolver->AddAdd();
-    resolver->AddLeakyRelu();
+    resolver->AddMul(fast_mul());  // per-channel MUL/ADD and LeakyReLU: elementwise.cpp
+    resolver->AddAdd(fast_add());
+    resolver->AddLeakyRelu(fast_leaky_relu());
     resolver->AddDequantize();
     resolver->AddAveragePool2D();
     resolver->AddRelu();
   }
   return *resolver;
 }
+
+#ifdef AIOTE_PROFILE
+// Development (define AIOTE_PROFILE): time per operator type over the Invoke() calls of a reading,
+// logged after the digits
+class OpProfiler : public tflite::MicroProfilerInterface {
+ public:
+  uint32_t BeginEvent(const char *tag) override {
+    this->tag_ = tag;
+    this->start_ = esp_timer_get_time();
+    return 0;
+  }
+  void EndEvent(uint32_t) override {
+    const int64_t dt = esp_timer_get_time() - this->start_;
+    for (int i = 0; i < this->n_; i++) {
+      if (strcmp(this->tags_[i], this->tag_) == 0) {
+        this->us_[i] += dt;
+        this->count_[i]++;
+        return;
+      }
+    }
+    if (this->n_ < 16) {
+      this->tags_[this->n_] = this->tag_;
+      this->us_[this->n_] = dt;
+      this->count_[this->n_++] = 1;
+    }
+  }
+  void log() {
+    for (int i = 0; i < this->n_; i++)
+      ESP_LOGI(TAG, "Profile %-16s %7lld us (%d calls)", this->tags_[i], (long long) this->us_[i], this->count_[i]);
+    this->n_ = 0;
+  }
+  const char *tag_{nullptr};
+  int64_t start_{0};
+  const char *tags_[16]{};
+  int64_t us_[16]{};
+  int count_[16]{};
+  int n_{0};
+};
+static OpProfiler g_profiler;
+void profile_log() { g_profiler.log(); }
+#endif
 
 CnnModel::~CnnModel() { this->unload(); }
 
@@ -52,7 +101,11 @@ bool CnnModel::load(uint8_t *arena, size_t arena_size) {
     return false;
   }
 
+#ifdef AIOTE_PROFILE
+  this->interpreter_ = new tflite::MicroInterpreter(this->model_, get_resolver(), arena, arena_size, nullptr, &g_profiler);  // NOLINT
+#else
   this->interpreter_ = new tflite::MicroInterpreter(this->model_, get_resolver(), arena, arena_size);  // NOLINT
+#endif
   if (this->interpreter_->AllocateTensors() != kTfLiteOk) {
     ESP_LOGE(TAG, "AllocateTensors() failed - is the tensor arena large enough? (%u bytes)", (unsigned) arena_size);
     this->unload();
