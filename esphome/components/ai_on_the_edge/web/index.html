@@ -391,15 +391,17 @@ async function loadFromDevice() {
   const names = S.status.numbers.map((n) => n.name);
   S.cfg = normalize(await (await api("/config")).json(), names);
   S.savedCfg = structuredClone(S.cfg);
-  S.markers = [null, null];
+  S.markers = [null, null]; S.markersMissing = false;
   for (let i = 0; i < 2; i++) {
     const m = S.status.markers[i]; if (!m) continue;
+    S.markersMissing = true;   // until it is loaded: then poll() tries again
     try {
       const buf = new Uint8Array(await (await api("/marker" + i)).arrayBuffer());
       const dv = new DataView(buf.buffer);
       S.markers[i] = { x: dv.getUint16(0, true), y: dv.getUint16(2, true), w: dv.getUint16(4, true), h: dv.getUint16(6, true), rgb: buf.slice(8), changed: false };
-    } catch (e) { /* ignore */ }
+    } catch (e) { /* loaded again later */ }
   }
+  S.markersMissing = S.status.markers.some((m, i) => m && !S.markers[i]);
   S.history = []; S.sel = null; S.markersStale = false;
   if (S.meter >= S.cfg.numbers.length) S.meter = 0;
   setDirty(false);
@@ -1236,10 +1238,19 @@ async function loadImages() {
   S.raw = raw; S.aligned = aligned;
   renderReference(); renderAll();
 }
+// Configuration not (completely) loaded, e.g. page opened while the device was starting: load it
+// as soon as the device answers (never over unsaved changes)
+async function reloadConfig() {
+  if (reloadConfig.busy || S.dirty) return;
+  reloadConfig.busy = true;
+  try { await loadFromDevice(); renderReference(); renderAll(); } catch { /* next poll */ }
+  reloadConfig.busy = false;
+}
 async function poll() {
   clearTimeout(poll.t);
   try {
     S.status = await (await api("/status")).json();
+    if (!S.cfg || S.markersMissing) reloadConfig();
     const p = $("pill"), busy = S.status.busy;
     p.className = "pill" + (busy || S.status.live ? " busy" : S.status.status === "failed" ? " failed" : "");
     p.textContent = busy ? S.status.status + "…" : S.status.live ? "Live picture" : S.status.error ? "Error: " + S.status.error : "Ready";
@@ -1690,7 +1701,7 @@ function waitRestart(msg) {
   const t0 = Date.now();
   const tick = async () => {
     if (Date.now() - t0 > 6000) {
-      try { await api("/status"); D.restarting = null; toast("The device is back"); loadDevice(); return; } catch {}
+      try { await api("/status"); D.restarting = null; toast("The device is back"); loadDevice(); reloadConfig(); return; } catch {}
     }
     if (Date.now() - t0 > 180000) { D.restarting = null; toast("The device does not answer. Check its power and WiFi.", true); renderDevice(); return; }
     setTimeout(tick, 2000);
