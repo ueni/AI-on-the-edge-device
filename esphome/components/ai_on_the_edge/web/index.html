@@ -391,7 +391,7 @@ async function loadFromDevice() {
   S.status = await (await api("/status")).json();
   const names = S.status.numbers.map((n) => n.name);
   S.cfg = normalize(await (await api("/config")).json(), names);
-  S.savedCfg = structuredClone(S.cfg);
+  S.savedCfg = structuredClone(S.cfg); S.aligned = null;
   S.markers = [null, null]; S.markersMissing = false;
   for (let i = 0; i < 2; i++) {
     const m = S.status.markers[i]; if (!m) continue;
@@ -421,7 +421,7 @@ async function save() {
     }
     await api("/config", { json: S.cfg });
     await api("/trigger", { json: {} });
-    S.savedCfg = structuredClone(S.cfg); S.history = []; S.markersStale = false; setDirty(false);
+    S.savedCfg = structuredClone(S.cfg); S.aligned = null; S.history = []; S.markersStale = false; setDirty(false);
     renderReference(); renderAll();
     toast("Saved. Reading the meter with the new settings…");
     poll();
@@ -438,11 +438,27 @@ async function save() {
  *    the rotation differs from the saved one, the rotated camera picture as a preview. */
 const geometryChanged = () => !!S.savedCfg && ["rotation", "flip", "antialiasing"].some((k) => S.cfg[k] !== S.savedCfg[k]);
 const rotationOnly = () => ["picture", "markers", "camera"].includes(S.step);
+/** The aligned picture of the last reading. The firmware keeps the camera picture as taken and maps
+ *  the boxes through rotation and alignment; drawn here the same way: rotation and flip of the saved
+ *  configuration, then the shift and the rotation around the first marker from the status. */
+function alignedPicture() {
+  if (S.aligned || !S.raw || !S.savedCfg || !S.status) return S.aligned;
+  const im = S.raw, cfg = S.savedCfg, al = S.status.alignment || {}, m0 = (S.status.markers || [])[0];
+  const W = im.naturalWidth, H = im.naturalHeight, angle = al.angle || 0, c = document.createElement("canvas");
+  c.width = cfg.flip ? H : W; c.height = cfg.flip ? W : H;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingEnabled = cfg.antialiasing || cfg.rotation % 90 !== 0 || angle !== 0;
+  if (angle && m0) { ctx.translate(m0.x, m0.y); ctx.rotate(angle * Math.PI / 180); ctx.translate(-m0.x, -m0.y); }
+  ctx.translate(al.dx || 0, al.dy || 0);
+  ctx.translate(c.width / 2, c.height / 2); ctx.rotate(cfg.rotation * Math.PI / 180); ctx.drawImage(im, -W / 2, -H / 2);
+  return (S.aligned = c);
+}
 function renderReference() {
-  const preview = geometryChanged() || !S.aligned || rotationOnly(), c = S.ref, im = preview ? S.raw : S.aligned;
+  const preview = geometryChanged() || !alignedPicture() || rotationOnly(), c = S.ref, im = preview ? S.raw : S.aligned;
   S.refIsPreview = preview; S.refRotOnly = rotationOnly();
   if (!im || !S.cfg) { S.refData = null; return; }
-  const W = im.naturalWidth, H = im.naturalHeight, flip = preview && S.cfg.flip;
+  const W = im.naturalWidth || im.width, H = im.naturalHeight || im.height, flip = preview && S.cfg.flip;
   c.width = flip ? H : W; c.height = flip ? W : H;
   const ctx = c.getContext("2d", { willReadFrequently: true });
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, c.width, c.height);
@@ -561,7 +577,7 @@ function drawMarkers(ctx, s, handles) {
 }
 
 function drawOverview() {
-  const c = $("ovCanvas"), im = S.ovView === "live" ? LIVE.img : S.ovView === "raw" ? S.raw : S.aligned;
+  const c = $("ovCanvas"), im = S.ovView === "live" ? LIVE.img : S.ovView === "raw" ? S.raw : alignedPicture();
   $("ovEmpty").textContent = S.ovView === "live" ? "Starting the live picture…" : "No picture yet. Press Read now.";
   $("ovEmpty").hidden = !!im;
   if (!im) return;
@@ -720,7 +736,7 @@ function renderOverview() {
   });
 }
 const STAGES = [["wait", "picture", "#94a3b8"], ["decode", "decode", "#60a5fa"], ["rotate", "rotate", "#a78bfa"], ["align", "align", "#f59e0b"],
-  ["encode", "encode", "#64748b"], ["digits", "digits", "#2563eb"], ["analogs", "dials", "#16a34a"]];
+  ["digits", "digits", "#2563eb"], ["analogs", "dials", "#16a34a"]];
 function renderDiag() {
   const box = $("diag"), st = S.status;
   box.hidden = !S.expert || !st;
@@ -1288,8 +1304,7 @@ addEventListener("pagehide", () => { if (LIVE.on) navigator.sendBeacon(PREFIX + 
 // ---------------------------------------------------------------- polling
 async function loadImages() {
   const t = Date.now();
-  const [raw, aligned] = await Promise.all([loadImg(`${PREFIX}/raw.jpg?t=${t}`), loadImg(`${PREFIX}/image.jpg?t=${t}`)]);
-  S.raw = raw; S.aligned = aligned;
+  S.raw = await loadImg(`${PREFIX}/raw.jpg?t=${t}`); S.aligned = null;
   renderReference(); renderAll();
 }
 // Configuration not (completely) loaded, e.g. page opened while the device was starting: load it

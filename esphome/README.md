@@ -100,7 +100,6 @@ ai_on_the_edge:
   flash_tx_power: 8.5dBm     # WiFi transmit power while the flash is on (brownouts); 0dBm: unchanged
   tensor_arena_size: 800kB   # in PSRAM, shared by both models
   image_timeout: 20s
-  jpeg_quality: 85           # of the aligned image in the web interface
   meters:
     - id: main_meter
       name: main             # name used in the web interface and the actions
@@ -364,7 +363,6 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 | POST | `/aiote/model/digit/delete`, `/aiote/model/analog/delete` | Remove the uploaded model |
 | POST | `/aiote/network` | Network and NTP settings (JSON, keys as in `/aiote/device` → `network.settings`) |
 | GET/POST | `/aiote/config` | Configuration (JSON, see below) |
-| GET | `/aiote/image.jpg` | Last image after rotation and alignment |
 | GET | `/aiote/raw.jpg` | Last image from the camera |
 | GET/POST | `/aiote/marker0`, `/aiote/marker1` | Marker: `uint16 x, y, w, h` (little endian) + RGB data |
 | POST | `/aiote/trigger` | Take a reading |
@@ -510,7 +508,14 @@ Measured on an ESP32-CAM (ESP32-D0WD-V3, 240 MHz, PSRAM 80 MHz) with 8 digits
   rotation; core 0 also runs WiFi, which takes precedence (higher priority).
 * The processing task runs at the priority of the main loop (it ran at the idle priority before,
   which halved its share of core 1).
-* The picture for the web interface is encoded after the result has been published.
+* The picture is not rotated or aligned as a whole (`Geometry` in `image.cpp`): the rotation, flip
+  and alignment map every pixel of the processed picture to the camera picture, and only the marker
+  search ranges and the ROIs are computed, with the same formulas (bit-identical ROIs, tested in
+  `tests/image/` for rotations, flip, antialiasing, all alignment algorithms and ROIs at the
+  border). Rotation 370 ms → 1 ms, the alignment no longer rotates the picture a second time, and
+  the 640x480 work image (900 kB PSRAM) is gone. The web interface draws the aligned picture from
+  the camera picture and the alignment in the status, as it already drew the rotation preview; the
+  JPEG encoding after every reading (0.57 s) is gone with it (`jpeg_quality` has no effect any more).
 * The whole firmware is compiled for speed (`-O2`, `compiler_optimization: PERF`); it fits because
   the models are not built in (88 % of the app partition).
 * The camera picture is decoded with Espressif's `esp_new_jpeg`: 640x480 in 175–190 ms instead of
@@ -524,8 +529,8 @@ Measured on an ESP32-CAM (ESP32-D0WD-V3, 240 MHz, PSRAM 80 MHz) with 8 digits
   digits take 0.4 s less (MUL 204 → 113 ms, ADD 405 → 211 ms, LeakyReLU 177 → 60 ms).
 * The ESP32 has no LP core for this: its ULP coprocessor cannot reach PSRAM or the camera.
 
-A reading on the test device now takes about 3.5 s instead of 6 s (wait 0.58 s, decode 0.19 s,
-rotation 0.37 s, 5 digits 2.0 s, 1 dial 0.12 s).
+A reading on the test device now takes about 3.3 s instead of 6 s (wait 0.58 s, decode 0.18 s,
+rotation 0 s, 5 digits 2.0 s, 1 dial 0.12 s; the marker search adds 0.36 s with alignment).
 
 Of the digits, three quarters are now convolution (1.5 s for five). The element-wise layers are
 limited by the memory access: the tensors are in PSRAM (the digit model needs 87 kB, the largest

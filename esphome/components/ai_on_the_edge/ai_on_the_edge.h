@@ -167,7 +167,7 @@ struct CameraSettings {
 
 /// Duration of the pipeline stages of the last reading (ms), for the expert view.
 struct StageTimes {
-  uint32_t wait{0}, decode{0}, rotate{0}, align{0}, encode{0}, digits{0}, analogs{0};
+  uint32_t wait{0}, decode{0}, rotate{0}, align{0}, digits{0}, analogs{0};
 };
 
 enum class FlowState : uint8_t {
@@ -240,7 +240,6 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   void start_log_buffer(size_t size) { this->log_.start(size); }
   void set_tensor_arena_size(size_t size) { this->arena_size_ = size; }
   void set_image_timeout(uint32_t ms) { this->image_timeout_ = ms; }
-  void set_jpeg_quality(uint8_t quality) { this->jpeg_quality_ = quality; }
   void add_number(MeterNumber *number) { this->numbers_.push_back(number); }
   /// Configuration (JSON) and markers used while nothing is stored on the device
   void set_default_config(const char *json) { this->default_config_ = json; }
@@ -276,12 +275,11 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   bool run_pipeline_();
   bool decode_image_();
   bool run_model_(CnnModel *model, bool digits);
-  void encode_debug_image_();
   void finish_round_();
   void update_status_json_();
   void set_status_(const char *status) { this->status_ = status; }
 
-  void send_jpeg_(AsyncWebServerRequest *request, bool raw);
+  void send_jpeg_(AsyncWebServerRequest *request);
   void apply_camera_settings_();
   /// Weakest drive on the camera lines: their 20 MHz edges disturbed WiFi (the antenna is next to the
   /// camera connector)
@@ -369,7 +367,6 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   size_t arena_size_{800 * 1024};
   uint8_t *arena_{nullptr};
   uint32_t image_timeout_{20000};
-  uint8_t jpeg_quality_{85};
   std::vector<MeterNumber *> numbers_;
 
   // Pipeline state, shared with the processing task
@@ -396,20 +393,19 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   uint32_t request_time_{0};
   uint32_t start_time_{0};
   uint32_t duration_{0};
-  bool encode_pending_{false};             ///< processing task: encode the picture after the result
   std::atomic<uint32_t> image_seq_{0};     ///< counts the pictures for the web interface
   uint32_t rounds_{0};
   std::string error_;
   std::atomic<const char *> status_{"idle"};
   const char *published_status_{nullptr};
   RgbImage image_;
-  RgbImage tmp_;
+  Geometry geometry_;  ///< rotation and alignment of the last reading (the picture itself stays as taken)
+  RgbImage patch_;     ///< region of the processed picture: marker search range or ROI
   AlignmentResult alignment_;
 
   // Shared with the web server task, protected by data_mutex_
   SemaphoreHandle_t data_mutex_{nullptr};
   SharedJpeg raw_jpeg_;      ///< last camera image
-  SharedJpeg aligned_jpeg_;  ///< last aligned image (from fmt2jpg)
   SharedJpeg live_jpeg_;     ///< last frame of the live view
 
   // Live view: frames without capture delay, flash on, no readings. Kept running while the web
