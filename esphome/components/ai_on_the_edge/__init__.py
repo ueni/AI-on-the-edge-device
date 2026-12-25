@@ -394,6 +394,12 @@ async def to_code(config):
         # mkdir/rename/unlink on the card (ESPHome builds without them); file names stay 8.3
         esp32.add_idf_sdkconfig_option("CONFIG_VFS_SUPPORT_DIR", True)
     cg.add(var.set_network_defaults(_network_json(config[CONF_NETWORK])))
+    # the last log lines at /aiote/log (no serial cable needed)
+    if "logger" in CORE.config:
+        from esphome.components.logger import request_log_listener
+
+        request_log_listener()
+        cg.add(var.start_log_buffer(16 * 1024))
     if "wifi" in CORE.config:
         from esphome.components import wifi
 

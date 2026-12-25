@@ -155,7 +155,7 @@ firmware updates. The page follows the light/dark setting of the browser and wor
 **Overview** shows each meter (value, raw reading, rate, rejection reason) and the last
 picture with the result of every box. *Correct the value* sets the previous value.
 **Read now** takes a picture and reads the meter with the saved settings.
-**Live** shows the camera picture continuously (320x240, up to about 25 pictures/s) for
+**Live** shows the camera picture continuously (320x240, streamed from port 81) for
 adjusting the camera; the **Flash** slider sets the brightness of the LED meanwhile. Readings pause while it runs and
 continue when the view is left. **Dark** switches the dark mode (default: the system setting).
 
@@ -269,10 +269,16 @@ countermeasures the access point gave an address only after 10–60 s and the we
 out. The firmware therefore:
 
 * drives the camera lines as weakly as possible (camera clock pin 5 mA, OV2640 outputs 1x);
-* lets the OV2640 pixel clock run only while data flows, except while a full size picture is taken
-  (that sensor mode gives no frames with it);
-* runs the access point with 802.11b/g: the fast 802.11n rates suffered most, and a new client lost
-  its first seconds (DHCP) until the rate control had stepped down.
+* stops the OV2640 pixel clock while no pictures are needed (with it stopped the sensor delivers
+  no new frames: it runs for readings, picture requests and the live view);
+* uses 802.11b/g on the access point and on the network: the fast 802.11n rates suffered most, and
+  a new client lost its first seconds (DHCP) until the rate control had stepped down;
+* keeps the radio awake (`power_save_mode: none`) at full power (`output_power: 20dB`): with the
+  default power saving it missed packets between the router's beacons.
+
+In a mesh (e.g. FRITZ!Box Mesh) the device moves every 5 minutes to an access point that is
+clearly (10 dB) stronger. The ESP32 has 2.4 GHz only. 802.11k/v (`enable_btm`, `enable_rrm`) is
+off: with it the connection attempts hung.
 
 Measured on an ESP32-CAM on a 10 W supply, laptop on the access point:
 
@@ -281,9 +287,16 @@ Measured on an ESP32-CAM on a 10 W supply, laptop on the access point:
 | address (DHCP) | 9–43 s, sometimes none | 0.6–4.4 s |
 | ping | up to 100 % loss, average 0.5 s | 0 % loss, average 5–40 ms |
 | web interface (37 kB) | timeouts | 0.1–0.4 s, rarely 1 s |
-| live view | 0 frames | 7–16 frames/s |
+| live view | 0 frames | about 10 frames/s |
+
+On the home network at a weak -88 dBm, power saving off brought the ping from 72 to 17 ms on
+average, and the live stream gives about 5 frames/s.
 
 A weak supply (PC port) makes it much worse: use a power supply.
+
+When the device does not connect, the WiFi section names the reason (wrong password or weak
+signal, number of attempts, signal strength). The last 16 kB of the log are at `/aiote/log`, also
+without a serial cable.
 
 ### Expert mode
 
@@ -341,7 +354,9 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 | GET | `/aiote/raw.jpg` | Last image from the camera |
 | GET/POST | `/aiote/marker0`, `/aiote/marker1` | Marker: `uint16 x, y, w, h` (little endian) + RGB data |
 | POST | `/aiote/trigger` | Take a reading |
-| GET | `/aiote/live.jpg` | Live picture (320x240): each request keeps the live view on for 10 s; readings pause meanwhile. 503 until the first frame |
+| GET | `:81/live.mjpg` | Live stream (multipart JPEG, `Content-Length` per frame) on its own server: each frame goes out as soon as the camera has it; readings pause while it runs |
+| GET | `/aiote/live.jpg` | Live picture (320x240): each request keeps the live view on for 10 s; readings pause meanwhile. 503 until the first frame. Used when port 81 is not reachable |
+| GET | `/aiote/log` | The last 16 kB of the log (text) |
 | POST | `/aiote/live_flash`, `/aiote/live_stop` | `{"brightness": 0..100}`: flash in the live view (%, 0: off); end the live view |
 | POST | `/aiote/restart` | Restart the device |
 | POST | `/update` | Firmware update (multipart, ESPHome web server OTA) |

@@ -1194,20 +1194,72 @@ function parseIni(text, cfg, refs, warn) {
 }
 
 // ---------------------------------------------------------------- live picture (the device pauses readings while frames are fetched)
-const LIVE = { on: false, img: null, fps: 0 };
+const LIVE = { on: false, img: null, fps: 0, abort: null, gen: 0 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function liveLoop() {
-  let frames = 0, t1 = Date.now();
+function liveFrame(im, cnt) {
+  LIVE.img = im; cnt.n++;
+  const dt = Date.now() - cnt.t;
+  if (dt > 2000) { LIVE.fps = cnt.n * 1000 / dt; cnt.n = 0; cnt.t = Date.now(); }
+  if (S.page === "overview") renderOverviewMeta();
+}
+// Stream from port 81 (multipart JPEG, Content-Length per frame): each frame arrives as soon as the
+// camera has it. Resolves with the number of frames received.
+async function liveStream(cnt) {
+  const ctl = new AbortController(); LIVE.abort = ctl;
+  const r = await fetch(`${location.protocol}//${location.hostname}:81/live.mjpg`, { signal: ctl.signal, cache: "no-store" });
+  if (!r.ok || !r.body) throw new Error("no stream");
+  const rd = r.body.getReader(), dec = new TextDecoder();
+  let buf = new Uint8Array(0), got = 0, decoding = false;
+  const indexOf = (a, pat, from) => {
+    outer: for (let i = from; i <= a.length - pat.length; i++) {
+      for (let j = 0; j < pat.length; j++) if (a[i + j] !== pat[j]) continue outer;
+      return i;
+    }
+    return -1;
+  };
+  const SEP = [13, 10, 13, 10];
   while (LIVE.on) {
+    const { value, done } = await rd.read();
+    if (done) break;
+    const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb;
+    for (;;) {
+      const he = indexOf(buf, SEP, 0);
+      if (he < 0) break;
+      const m = /Content-Length:\s*(\d+)/i.exec(dec.decode(buf.subarray(0, he)));
+      if (!m) { buf = buf.subarray(he + 4); continue; }
+      const len = +m[1], end = he + 4 + len;
+      if (buf.length < end) break;
+      const jpg = buf.slice(he + 4, end); buf = buf.subarray(end);
+      got++;
+      // frames that arrive while one is decoded are dropped: the newest one counts
+      if (!decoding) {
+        decoding = true;
+        createImageBitmap(new Blob([jpg], { type: "image/jpeg" })).then((im) => { if (LIVE.on) liveFrame(im, cnt); })
+          .catch(() => {}).finally(() => { decoding = false; });
+      }
+    }
+  }
+  try { ctl.abort(); } catch {}
+  return got;
+}
+async function liveLoop() {
+  const cnt = { n: 0, t: Date.now() }, gen = ++LIVE.gen;  // a newer loop replaces this one
+  let streamOk = true;
+  while (LIVE.on && LIVE.gen === gen) {
+    if (streamOk) {
+      let got = 0;
+      try { got = await liveStream(cnt); } catch { got = 0; }
+      if (!LIVE.on) break;
+      if (got > 0) { await sleep(300); continue; }  // stream ended (reading, network): again
+      streamOk = false;                              // port 81 not reachable: single frames
+    }
     const t0 = Date.now();
     try {
       const r = await fetch(`${PREFIX}/live.jpg?t=${t0}`, { cache: "no-store" });
       if (r.ok) {
         const im = await createImageBitmap(await r.blob());
         if (!LIVE.on) break;
-        LIVE.img = im; frames++;
-        if (Date.now() - t1 > 2000) { LIVE.fps = frames * 1000 / (Date.now() - t1); frames = 0; t1 = Date.now(); }
-        if (S.page === "overview") renderOverviewMeta();
+        liveFrame(im, cnt);
       } else await sleep(500);
     } catch { await sleep(1000); }
     await sleep(Math.max(0, 30 - (Date.now() - t0)));
@@ -1216,6 +1268,7 @@ async function liveLoop() {
 function setLive(on) {
   if (LIVE.on === on) return;
   LIVE.on = on; LIVE.img = null; LIVE.fps = 0;
+  if (!on && LIVE.abort) { try { LIVE.abort.abort(); } catch {} LIVE.abort = null; }
   $("liveFlashBox").hidden = !on; $("liveFlash").value = 0; $("liveFlashVal").textContent = "off";
   if (on) liveLoop(); else api("/live_stop", { json: {} }).catch(() => {});
 }
@@ -1515,6 +1568,9 @@ function renderWifi() {
     wi.mode === "access_point" && h("div", { class: "msg info" }, c.ssid
       ? `The device cannot reach “${c.ssid}” and runs its access point “${wi.ap_ssid}”. Check the network below.`
       : `Welcome! The device has no WiFi yet and runs its own access point “${wi.ap_ssid}”. Choose your network, enter the password and save: the device restarts and connects.`),
+    !wi.connected && c.ssid && wi.last_failure && h("div", { class: "msg err" },
+      `Connecting to “${c.ssid}” failed (${wi.last_failure.count}×): ${wi.last_failure.reason}.`,
+      wi.last_failure.rssi < 0 && wi.last_failure.rssi > -120 ? ` Signal ${wi.last_failure.rssi} dBm${wi.last_failure.rssi < -80 ? ": very weak, move the device closer to the router or use an external antenna" : ""}.` : ""),
     h("div", { class: "kv" },
       wi.connected && [h("span", {}, "Signal"), h("span", {}, `${sig[0]} ${sig[1]} (${wi.rssi} dBm)`)],
       S.expert && wi.connected && [h("span", {}, "Channel"), h("span", {}, String(wi.channel))],
