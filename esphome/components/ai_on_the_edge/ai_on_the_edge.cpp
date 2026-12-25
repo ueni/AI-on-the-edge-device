@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include <esp_heap_caps.h>
+#include <esp_http_server.h>
 #include <esp_system.h>
 #include <esp_rom_sys.h>
 #ifdef USE_API_NOISE
@@ -23,6 +24,7 @@
 #include <nvs.h>
 #ifdef AIOTE_ESP32_CAMERA
 #include <esp_camera.h>
+#include <driver/gpio.h>
 #endif
 
 #include "esphome/components/json/json_util.h"
@@ -574,7 +576,65 @@ void AiOnTheEdge::apply_camera_settings_() {
   set(c.dcw, s->set_dcw);
   set(c.denoise, s->set_denoise);
   set(c.sharpness, s->set_sharpness);
+  this->reduce_camera_emi_();
+  this->camera_gated_ = -1;  // set again by camera_gate_loop_() (a driver restart resets the sensor)
   ESP_LOGD(TAG, "Camera settings applied");
+#endif
+}
+
+#ifdef AIOTE_ESP32_CAMERA
+namespace {
+// Whether the camera has requesters (ours, Home Assistant, web server, the idle picture): its
+// has_requested_image_() is protected and the class final. Access is not checked in an explicit
+// instantiation ([temp.spec.general]), which hands out the member pointer.
+struct CameraRequestedTag {
+  using type = bool (esp32_camera::ESP32Camera::*)() const;
+  friend type camera_requested(CameraRequestedTag);
+};
+template<typename Tag, typename Tag::type M> struct ExposeMember {
+  friend typename Tag::type camera_requested(Tag) { return M; }
+};
+template struct ExposeMember<CameraRequestedTag, &esp32_camera::ESP32Camera::has_requested_image_>;
+// gated again this long after the last full size request (requests come in bursts)
+constexpr uint32_t CAMERA_GATE_AFTER_MS = 1000;
+}  // namespace
+#endif
+
+void AiOnTheEdge::camera_gate_loop_() {
+#ifdef AIOTE_ESP32_CAMERA
+  // The driver runs in this task: it cannot go away meanwhile
+  if (this->esp32_camera_ == nullptr || this->esp32_camera_->is_failed())
+    return;
+  sensor_t *s = esp_camera_sensor_get();
+  if (s == nullptr || s->id.PID != OV2640_PID || s->set_reg == nullptr)
+    return;
+  const uint32_t now = millis();
+  // Frames are needed for a reading, a picture request and the whole live view: with the gated
+  // clock the sensor delivers one more frame at most (the live view then showed its first frame only)
+  const bool needed = this->live_active_() || (this->esp32_camera_->*camera_requested(CameraRequestedTag{}))() ||
+                      this->state_.load() == FlowState::WAITING_FOR_IMAGE;
+  if (needed)
+    this->camera_full_needed_at_ = now;
+  const bool gate = !needed && now - this->camera_full_needed_at_ > CAMERA_GATE_AFTER_MS;
+  if ((int8_t) gate == this->camera_gated_)
+    return;
+  // COM10 bit 5 in the sensor bank: PCLK does not toggle during the horizontal blank
+  if (s->set_reg(s, 0x100 | 0x15, 0x20, gate ? 0x20 : 0x00) >= 0) {
+    this->camera_gated_ = gate;
+    ESP_LOGV(TAG, "Camera pixel clock %s", gate ? "gated" : "free running");
+  }
+#endif
+}
+
+void AiOnTheEdge::reduce_camera_emi_() {
+#ifdef AIOTE_ESP32_CAMERA
+  // The clock to the sensor (20 MHz): default drive about 20 mA, 5 mA is plenty for the short line
+  if (this->camera_xclk_pin_ >= 0)
+    gpio_set_drive_capability((gpio_num_t) this->camera_xclk_pin_, GPIO_DRIVE_CAP_0);
+  // OV2640 outputs (pixel clock, data, sync): the driver sets 3x drive (COM2 in the sensor bank)
+  sensor_t *s = esp_camera_sensor_get();
+  if (s != nullptr && s->id.PID == OV2640_PID && s->set_reg != nullptr)
+    s->set_reg(s, 0x100 | 0x09, 0x03, 0x00);
 #endif
 }
 
@@ -676,6 +736,75 @@ void AiOnTheEdge::setup() {
     this->web_base_->add_handler(this);
   }
   this->web_ready_ = true;
+  this->start_live_stream_();
+}
+
+static constexpr uint16_t LIVE_STREAM_PORT = 81;
+#define LIVE_BOUNDARY "aiote-frame"
+
+void AiOnTheEdge::start_live_stream_() {
+  httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  config.server_port = LIVE_STREAM_PORT;
+  config.ctrl_port = 32781;  // the main web server has the default one
+  config.max_open_sockets = 2;
+  config.max_uri_handlers = 1;
+  config.stack_size = 4096;
+  config.lru_purge_enable = true;  // a new viewer replaces a connection that is gone
+  config.send_wait_timeout = 5;    // s: a viewer that is gone ends the stream
+  httpd_handle_t server = nullptr;
+  if (httpd_start(&server, &config) != ESP_OK) {
+    ESP_LOGW(TAG, "Live stream server did not start (the page fetches single frames)");
+    return;
+  }
+  httpd_uri_t uri{};
+  uri.uri = "/live.mjpg";
+  uri.method = HTTP_GET;
+  uri.handler = &AiOnTheEdge::live_stream_handler_;
+  uri.user_ctx = this;
+  httpd_register_uri_handler(server, &uri);
+  this->live_stream_server_ = server;
+}
+
+// multipart/x-mixed-replace with Content-Length per frame; runs in the task of the stream server
+int AiOnTheEdge::live_stream_handler_(httpd_req *req) {
+  auto *self = static_cast<AiOnTheEdge *>(req->user_ctx);
+  httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=" LIVE_BOUNDARY);
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");  // the page comes from port 80
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  const uint32_t stop = self->live_stop_gen_.load();
+  uint32_t sent_seq = self->live_seq_.load() - 1;  // the frame present now goes out first
+  uint32_t last_frame = millis();
+  unsigned frames = 0;
+  ESP_LOGD(TAG, "Live stream started");
+  while (self->live_stop_gen_.load() == stop) {
+    const uint32_t now = millis();
+    self->live_until_ = now + 3000;  // keeps the live view on while the stream runs
+    const uint32_t seq = self->live_seq_.load();
+    std::shared_ptr<uint8_t> data;
+    size_t len = 0;
+    if (seq != sent_seq) {
+      Lock lock(self->data_mutex_);
+      data = self->live_jpeg_.data;
+      len = self->live_jpeg_.len;
+    }
+    if (data == nullptr || len == 0) {
+      if (now - last_frame > 10000)
+        break;  // no frame for a long time: the viewer reconnects
+      vTaskDelay(pdMS_TO_TICKS(5));
+      continue;
+    }
+    sent_seq = seq;
+    last_frame = now;
+    char hdr[80];
+    const int n = snprintf(hdr, sizeof(hdr), "\r\n--" LIVE_BOUNDARY "\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n",
+                           (unsigned) len);
+    if (httpd_resp_send_chunk(req, hdr, n) != ESP_OK || httpd_resp_send_chunk(req, (const char *) data.get(), len) != ESP_OK)
+      break;
+    frames++;
+  }
+  httpd_resp_send_chunk(req, nullptr, 0);
+  ESP_LOGD(TAG, "Live stream ended after %u frames", frames);
+  return ESP_OK;
 }
 
 std::string AiOnTheEdge::firmware_version() {
@@ -754,7 +883,8 @@ bool AiOnTheEdge::store_jpeg_(SharedJpeg &dst, const uint8_t *data, size_t len) 
 void AiOnTheEdge::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
   if (this->live_on_ && image->was_requested_by(camera::IDLE)) {
     Lock lock(this->data_mutex_);
-    this->store_jpeg_(this->live_jpeg_, image->get_data_buffer(), image->get_data_length());
+    if (this->store_jpeg_(this->live_jpeg_, image->get_data_buffer(), image->get_data_length()))
+      this->live_seq_++;
     this->live_pending_ = false;
     return;
   }
@@ -829,6 +959,7 @@ void AiOnTheEdge::live_loop_() {
 void AiOnTheEdge::loop() {
   this->network_.loop();
   this->live_loop_();
+  this->camera_gate_loop_();
   if (this->restart_pending_.exchange(false)) {
     ESP_LOGI(TAG, "Restart requested in the web interface");
     this->set_timeout(500, []() { App.safe_reboot(); });
@@ -1756,6 +1887,11 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
       request->send(response);
     } else if (strcmp(route, "/device") == 0) {
       this->send_device_info_(request);
+    } else if (strcmp(route, "/log") == 0) {
+      const std::string text = this->log_.text();
+      auto *response = request->beginResponse(200, "text/plain; charset=utf-8", (const uint8_t *) text.data(), text.size());
+      response->addHeader("Cache-Control", "no-store");
+      request->send(response);
     } else if (strcmp(route, "/image.jpg") == 0) {
       this->send_jpeg_(request, false);
     } else if (strcmp(route, "/raw.jpg") == 0) {
@@ -1939,6 +2075,7 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
     this->restart_pending_ = true;
     request->send(200, "application/json", "{\"ok\":true}");
   } else if (strcmp(route, "/live_stop") == 0) {
+    this->live_stop_gen_++;
     this->live_until_ = millis();
     request->send(200, "application/json", "{\"ok\":true}");
   } else if (strcmp(route, "/live_flash") == 0) {

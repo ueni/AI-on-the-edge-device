@@ -36,6 +36,7 @@
 #include "cnn.h"
 #include "image.h"
 #include "model_store.h"
+#include "log_buffer.h"
 #include "net_settings.h"
 #include "readout.h"
 #include "wifi_setup.h"
@@ -201,6 +202,7 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
 #ifdef AIOTE_ESP32_CAMERA
   /// The same camera, when it is an esp32_camera: enables the camera settings of the web interface
   void set_esp32_camera(esp32_camera::ESP32Camera *camera) { this->esp32_camera_ = camera; }
+  void set_camera_xclk_pin(int pin) { this->camera_xclk_pin_ = pin; }
 #endif
 #ifdef AIOTE_FLASH_LIGHT
   /// Light switched on while a picture is taken (brightness from the web interface)
@@ -233,6 +235,8 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   void set_model_storage(ModelStorage storage) { this->model_storage_ = storage; }
   /// Network settings used while none are stored (JSON, see NetworkManager)
   void set_network_defaults(const char *json) { this->network_.set_defaults_json(json); }
+  /// last log lines at /aiote/log (called before App.setup(), so the boot is in it)
+  void start_log_buffer(size_t size) { this->log_.start(size); }
   void set_tensor_arena_size(size_t size) { this->arena_size_ = size; }
   void set_image_timeout(uint32_t ms) { this->image_timeout_ = ms; }
   void set_jpeg_quality(uint8_t quality) { this->jpeg_quality_ = quality; }
@@ -278,6 +282,15 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
 
   void send_jpeg_(AsyncWebServerRequest *request, bool raw);
   void apply_camera_settings_();
+  /// Weakest drive on the camera lines: their 20 MHz edges disturbed WiFi (the antenna is next to the
+  /// camera connector)
+  void reduce_camera_emi_();
+  int camera_xclk_pin_{-1};
+  /// The sensor's pixel clock runs only while data flows (far less interference), except while a
+  /// full size picture is taken: in that sensor mode the gated clock gave no frames
+  void camera_gate_loop_();
+  int8_t camera_gated_{-1};  ///< -1: unknown
+  uint32_t camera_full_needed_at_{0};
   bool camera_settings_supported_() const;
 
   CameraSettings camera_settings_;
@@ -345,6 +358,7 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   std::atomic<bool> status_dirty_{false};  ///< update the status JSON in the main loop
 
   NetworkManager network_;
+  LogBuffer log_;
   std::string pending_network_;  ///< protected by data_mutex_
   bool has_pending_network_{false};
   size_t arena_size_{800 * 1024};
@@ -400,6 +414,14 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   uint8_t live_flash_on_{0};
   int live_framesize_{-1};  ///< resolution before the live view (restored afterwards)
   uint32_t live_request_time_{0};
+  // Live stream on its own HTTP server (port 81): every frame goes out as soon as the camera has
+  // it, without a request per frame (each one a round trip over WiFi). The main web server
+  // answers one request after the other and would be blocked by a stream.
+  void start_live_stream_();
+  static int live_stream_handler_(struct httpd_req *req);
+  void *live_stream_server_{nullptr};
+  std::atomic<uint32_t> live_seq_{0};       ///< counts the live frames
+  std::atomic<uint32_t> live_stop_gen_{0};  ///< /live_stop ends the streams
   bool live_active_() const { return this->live_on_ || (int32_t) (this->live_until_.load() - millis()) > 0; }
   void live_loop_();
   std::atomic<bool> restart_pending_{false};
