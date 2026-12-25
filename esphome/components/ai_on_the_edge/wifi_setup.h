@@ -48,6 +48,8 @@ class WifiSetup : public Component, public AsyncWebHandler {
   void set_web_base(web_server_base::WebServerBase *base) { this->web_base_ = base; }
   void set_ap_ssid(const std::string &tmpl) { this->ap_ssid_template_ = tmpl; }
   void set_hostname(const std::string &tmpl) { this->hostname_template_ = tmpl; }
+  /// ap_timeout of the WiFi component (0: no access point), shown in the web interface
+  void set_ap_timeout_s(uint32_t s) { this->ap_timeout_s_ = s; }
 
   /// Status for the web interface (built in the main loop, any task may read it)
   std::string json() const;
@@ -74,6 +76,7 @@ class WifiSetup : public Component, public AsyncWebHandler {
   uint8_t min_auth_{1};
   bool hidden_applied_{false};
   bool restarting_{false};
+  uint32_t ap_timeout_s_{0};
   uint32_t last_json_{0};
 
   mutable Mutex mutex_;  // guards json_ and pending_

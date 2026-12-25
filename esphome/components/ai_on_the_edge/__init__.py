@@ -49,14 +49,8 @@ CONF_NETWORK = "network"
 CONF_AP_SSID = "ap_ssid"
 CONF_HOSTNAME = "hostname"
 CONF_WIFI_SETUP_ID = "wifi_setup_id"
-CONF_MODE = "mode"
-CONF_STATIC_IP = "static_ip"
-CONF_SUBNET = "subnet"
-CONF_GATEWAY = "gateway"
 CONF_DNS1 = "dns1"
 CONF_DNS2 = "dns2"
-CONF_DHCP_FALLBACK = "dhcp_fallback"
-CONF_DHCP_TIMEOUT = "dhcp_timeout"
 CONF_NTP_SERVERS = "ntp_servers"
 CONF_X = "x"
 CONF_Y = "y"
@@ -79,40 +73,35 @@ MODEL_STORAGES = {
     "sd_card": ModelStorage.SD_CARD,
 }
 
-# Defaults of the network settings of the web interface (used until they are changed there)
+# Defaults of the network settings of the web interface (used until they are changed there). The
+# address always comes from DHCP: without an answer the WiFi component opens the access point
+# (wifi: ap:) after its ap_timeout.
+_REMOVED_NETWORK = (
+    "removed: the address always comes from DHCP; without a DHCP server the device opens its access "
+    "point (wifi: ap:) after ap_timeout. Own DNS servers: dns1, dns2"
+)
 NETWORK_SCHEMA = cv.Schema(
     {
-        cv.Optional(CONF_MODE, default="dhcp"): cv.one_of("dhcp", "static", lower=True),
-        cv.Optional(CONF_STATIC_IP, default="192.168.1.200"): cv.ipv4address,
-        cv.Optional(CONF_SUBNET, default="255.255.255.0"): cv.ipv4address,
-        cv.Optional(CONF_GATEWAY, default="192.168.1.1"): cv.ipv4address,
-        cv.Optional(CONF_DNS1, default="192.168.1.1"): cv.ipv4address,
+        # own DNS servers instead of the ones from DHCP
+        cv.Optional(CONF_DNS1): cv.ipv4address,
         cv.Optional(CONF_DNS2): cv.ipv4address,
-        # DHCP mode: use static_ip when no DHCP server answers
-        cv.Optional(CONF_DHCP_FALLBACK, default=True): cv.boolean,
-        # WiFi gives a connection up after 46 s without an address
-        cv.Optional(CONF_DHCP_TIMEOUT, default="20s"): cv.All(
-            cv.positive_time_period_seconds,
-            cv.Range(min=cv.TimePeriod(seconds=5), max=cv.TimePeriod(seconds=40)),
-        ),
         # empty: the servers of the sntp time source
         cv.Optional(CONF_NTP_SERVERS, default=[]): cv.All(
             cv.ensure_list(cv.domain), cv.Length(max=3)
         ),
+        **{
+            cv.Optional(key): cv.invalid(_REMOVED_NETWORK)
+            for key in ("mode", "static_ip", "subnet", "gateway", "dhcp_fallback", "dhcp_timeout")
+        },
     }
 )
 
 
 def _network_json(conf):
     out = {
-        "mode": conf[CONF_MODE],
-        "ip": str(conf[CONF_STATIC_IP]),
-        "subnet": str(conf[CONF_SUBNET]),
-        "gateway": str(conf[CONF_GATEWAY]),
-        "dns1": str(conf[CONF_DNS1]),
+        "dns1": str(conf[CONF_DNS1]) if CONF_DNS1 in conf else "",
         "dns2": str(conf[CONF_DNS2]) if CONF_DNS2 in conf else "",
-        "fallback": conf[CONF_DHCP_FALLBACK],
-        "fallback_timeout": conf[CONF_DHCP_TIMEOUT].total_seconds,
+        "dhcp_dns_override": CONF_DNS1 in conf,
         "ntp": list(conf[CONF_NTP_SERVERS]),
     }
     return json.dumps(out, separators=(",", ":"))
@@ -411,6 +400,9 @@ async def to_code(config):
         cg.add(setup.set_web_base(base))
         cg.add(setup.set_ap_ssid(config[CONF_AP_SSID]))
         cg.add(setup.set_hostname(config[CONF_HOSTNAME]))
+        # the access point opens after ap_timeout without a connection (also without a DHCP answer)
+        ap = CORE.config["wifi"].get("ap")
+        cg.add(setup.set_ap_timeout_s(ap[wifi.CONF_AP_TIMEOUT].total_seconds if ap else 0))
         cg.add(var.set_wifi_setup(setup))
         # the network list stays available after connecting
         wifi.request_wifi_scan_results()

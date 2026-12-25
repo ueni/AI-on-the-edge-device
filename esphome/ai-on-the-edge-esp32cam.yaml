@@ -150,15 +150,12 @@ ai_on_the_edge:
   # 3 bytes of the MAC address)
   ap_ssid: "{name}-{mac}"
   hostname: "{name}-{mac}"
-  # Defaults of the network settings in the web interface: DHCP, and this address
-  # when no DHCP server answers within 20 s
-  network:
-    mode: dhcp
-    static_ip: 192.168.1.200
-    subnet: 255.255.255.0
-    gateway: 192.168.1.1
-    dns1: 192.168.1.1
-    dhcp_fallback: true
+  # The address comes from DHCP; without a DHCP answer (or WiFi) the access point above opens after
+  # wifi: ap_timeout (90 s). Optional own DNS servers instead of the ones from DHCP (also in the web
+  # interface):
+  # network:
+  #   dns1: 192.168.1.1
+  #   dns2: 1.1.1.1
   digit_model:
     file: models/dig-cont_0900_s3_q.tflite
     good_threshold: 0.5

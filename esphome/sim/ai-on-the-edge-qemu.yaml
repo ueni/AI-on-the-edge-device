@@ -66,11 +66,6 @@ ai_on_the_edge:
   # The emulated CPU is slow: allow more time and memory than on hardware
   image_timeout: 60s
   model_storage: flash
-  # QEMU user networking: 10.0.2.15 is the address the port forwarding of run-qemu.sh expects
-  network:
-    static_ip: 10.0.2.15
-    gateway: 10.0.2.2
-    dns1: 10.0.2.3
   digit_model:
     file: ../models/dig-cont_0900_s3_q.tflite
   analog_model:
