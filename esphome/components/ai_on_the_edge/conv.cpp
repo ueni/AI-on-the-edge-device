@@ -1,6 +1,3 @@
-// The inner loop is the hot spot of the models: optimized for speed (the rest of the firmware: size)
-#pragma GCC optimize("O2")
-
 #include "conv.h"
 #include "parallel.h"
 

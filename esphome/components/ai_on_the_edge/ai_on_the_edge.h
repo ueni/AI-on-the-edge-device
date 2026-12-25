@@ -3,6 +3,7 @@
 #ifdef USE_ESP32
 
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -286,9 +287,13 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   /// camera connector)
   void reduce_camera_emi_();
   int camera_xclk_pin_{-1};
-  /// The sensor's pixel clock runs only while data flows (far less interference), except while a
-  /// full size picture is taken: in that sensor mode the gated clock gave no frames
+  /// The sensor's pixel clock runs only while pictures are needed (far less interference): with
+  /// the clock stopped the sensor delivers no new frames
   void camera_gate_loop_();
+  // MCU temperature (°C; NaN: the sensor gives no value), read every 10 s in the main loop
+  void temperature_loop_();
+  std::atomic<float> temperature_{NAN};
+  uint32_t temperature_at_{0};
   int8_t camera_gated_{-1};  ///< -1: unknown
   uint32_t camera_full_needed_at_{0};
   bool camera_settings_supported_() const;

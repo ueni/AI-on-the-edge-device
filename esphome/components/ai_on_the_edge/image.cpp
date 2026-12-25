@@ -1,6 +1,3 @@
-// Image processing (rotation, alignment, resize) runs on every reading: optimized for speed
-#pragma GCC optimize("O2")
-
 #include "image.h"
 #include "parallel.h"
 
@@ -18,9 +15,10 @@ namespace esphome::ai_on_the_edge {
 
 static uint8_t *alloc_buffer(size_t size) {
 #ifdef USE_ESP32
-  auto *p = (uint8_t *) heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  // 16-byte aligned: the JPEG decoder (esp_new_jpeg) writes into it directly
+  auto *p = (uint8_t *) heap_caps_aligned_alloc(16, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (p == nullptr)
-    p = (uint8_t *) heap_caps_malloc(size, MALLOC_CAP_8BIT);
+    p = (uint8_t *) heap_caps_aligned_alloc(16, size, MALLOC_CAP_8BIT);
   return p;
 #else
   return (uint8_t *) malloc(size);

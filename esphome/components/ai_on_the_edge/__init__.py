@@ -358,6 +358,9 @@ async def to_code(config):
         # camera settings in the web interface, flash and capture delay via the capture callback
         cg.add_define("AIOTE_ESP32_CAMERA")
         cg.add_define("USE_ESP32_CAMERA_CAPTURE")
+        # Espressif's optimized JPEG decoder for the camera picture (about twice as fast)
+        esp32.add_idf_component(name="espressif/esp_new_jpeg", ref="*")
+        cg.add_define("AIOTE_NEW_JPEG")
         cg.add(var.set_esp32_camera(cam))
         # weakest drive on the camera clock pin (its edges disturbed WiFi)
         extclk = CORE.config["esp32_camera"].get("external_clock")

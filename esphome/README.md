@@ -23,7 +23,7 @@ port; the SD card can only hold uploaded models. ESPHome provides WiFi, OTA, log
 | `ai-on-the-edge-esp32cam.yaml` | Example configuration for the ESP32-CAM (AI-Thinker) |
 | `partitions-4mb-models.csv` | Partition table with a `models` partition for uploaded models |
 | `docs/images/`, `docs/screenshots.mjs` | Screenshots of the web interface, and the script that takes them in the emulation |
-| `models/` | Built-in TFLite models (from `sd-card/config` of the original firmware) |
+| `models/` | Default TFLite models (from `sd-card/config` of the original firmware), written to the `models` partition by the first flash |
 | `tests/` | Host unit tests (no hardware needed) |
 | `tools/serial-port.sh` | Finds the USB serial port of the board (used by the VS Code tasks) |
 | `../.devcontainer/` | Build environment |
@@ -46,15 +46,23 @@ Choose the network, enter the password and save; the device restarts and joins i
 at `http://ai-meter-<mac>.local/aiote` (host name changeable in *Device › Network*). When the network cannot be reached, the access point comes back
 after about a minute.
 
-The models in `digit_model` / `analog_model` are built into the firmware. Other models can be
-uploaded in the web interface (*Device*) without building the firmware again; they replace the
-built-in ones until they are removed there.
+The models live in the 512 kB `models` partition, not in the firmware: the two default models
+take 369 kB, and without them the firmware fits compiled for speed (`-O2`). The factory image of
+a release and the VS Code task *USB: flash factory image with the default models* write them
+(`tools/models_image.py` builds the partition image). Other models are loaded in the web
+interface (*Device › Models*) without building the firmware again; a slot without a model shows
+a hint there.
+
+**Updating from a firmware with built-in models (1.0.x):** upload the models in *Device ›
+Models* first (the recommended ones are in the list), then update: the new firmware has none
+built in.
 
 **First flash, and after updating from a version without model upload:** the example uses
 `partitions-4mb-models.csv` (two OTA slots of 1.625 MB, NVS, and a 512 kB `models`
 partition). OTA cannot change a partition table, so flash once over USB (e.g. the VS Code task
-*USB: flash factory image*). The settings in NVS are lost with the new table: download
-a backup in *Setup › Backup* first and restore it afterwards. Later updates work over the air.
+*USB: flash factory image with the default models*). The settings in NVS are lost with the new
+table: download a backup in *Setup › Backup* first and restore it afterwards. Later updates work
+over the air.
 
 ## YAML configuration
 
@@ -63,16 +71,18 @@ ai_on_the_edge:
   id: meter_reader
   camera_id: cam             # esp32_camera, 640x480 recommended
   update_interval: 5min      # default reading interval, adjustable in the web interface
-  digit_model:
-    file: models/dig-cont_0900_s3_q.tflite
-    type: auto               # auto, digit, digit_hybrid10, digit100
-    good_threshold: 0.5      # digit_hybrid10 only: reject digits with a lower fit
-  analog_model:
-    file: models/ana-cont_1500_s2_q.tflite
-    type: auto               # auto, analog, analog100
-  # Models uploaded in the web interface: flash ("models" partition, needs the partition table
-  # above), sd_card (SD card slot, 1-bit mode) or none. Built-in models are optional with storage.
+  # Where the models are stored: flash ("models" partition, needs the partition table above),
+  # sd_card (SD card slot, 1-bit mode) or none.
   model_storage: flash
+  # Optional built-in models (369 kB for both: the firmware then no longer fits with -O2; needed
+  # with model_storage: none)
+  # digit_model:
+  #   file: models/dig-cont_0900_s3_q.tflite
+  #   type: auto             # auto, digit, digit_hybrid10, digit100
+  #   good_threshold: 0.5    # digit_hybrid10 only: reject digits with a lower fit
+  # analog_model:
+  #   file: models/ana-cont_1500_s2_q.tflite
+  #   type: auto             # auto, analog, analog100
   # Access point for the first WiFi setup (max. 32 chars) and default host name (max. 31 chars,
   # changeable in the web interface); {name}: esphome: name, {mac}: last 3 bytes of the MAC address.
   # The access point needs wifi: ap: (password optional) and captive_portal: (network scan, DNS)
@@ -139,7 +149,9 @@ Actions:
 
 Flash light: `flash_light` is switched on with `flash_brightness` through the capture callback
 of `esp32_camera`; `capture_delay` of the camera is the time it is on before the picture. Both
-can be changed in the web interface (expert mode, *Camera*).
+can be changed in the web interface (expert mode, *Camera*). The example waits 500 ms: the
+exposure has settled after 0.3 s (mean brightness after 0.3/0.6/1/1.5/2 s:
+160.6/159.8/159.7/159.6/159.6); 2 s cost 1.5 s per reading.
 
 Time: the example uses SNTP (`0/1/2.pool.ntp.org`) and Home Assistant as time sources. The NTP
 servers can be changed in the web interface. The component raises lwIP's limit of NTP servers to 3
@@ -158,6 +170,8 @@ picture with the result of every box. *Correct the value* sets the previous valu
 **Live** shows the camera picture continuously (320x240, streamed from port 81) for
 adjusting the camera; the **Flash** slider sets the brightness of the LED meanwhile. Readings pause while it runs and
 continue when the view is left. **Dark** switches the dark mode (default: the system setting).
+The header also shows the temperature of the microcontroller (its built-in sensor is not
+calibrated and often reads 20–40 °C high: a trend, not a measurement).
 
 **Setup** is a guided sequence; all changes are a draft until **Save & read** (bottom bar,
 <kbd>Ctrl</kbd>+<kbd>S</kbd>), which stores them and starts a reading. **Undo** (<kbd>Ctrl</kbd>+<kbd>Z</kbd>)
@@ -230,7 +244,7 @@ a summary (network, address, version, models).
   `digit_hybrid10`), only operators the firmware contains, the free space, and whether it is a
   digit or a dial model. It then uploads it with a header (size, CRC-32, type). The device writes
   it while it arrives, checks size and CRC, and only then uses it. A failed upload leaves the slot empty
-  in flash (the built-in model is used); on the SD card the previous model stays. *Use built-in model* removes the uploaded one. No
+  in flash (the built-in model is used, if there is one); on the SD card the previous model stays. *Use built-in model* (*Remove model* without one) removes the uploaded one. No
   reading runs during an upload. With `model_storage: flash` the digit model may be up to 316 kB
   and the dial model up to 188 kB (all models of the project except the old 348 kB
   `dig-class11_1701_s2` fit).
@@ -385,7 +399,7 @@ Configuration JSON:
     "extended_resolution": false, "ignore_leading_nan": false,
     "check_digit_increase_consistency": false
   }],
-  "camera": {"flash": 50, "capture_delay": 2000, "brightness": 0, "aec": true}
+  "camera": {"flash": 50, "capture_delay": 500, "brightness": 0, "aec": true}
 }
 ```
 
@@ -429,7 +443,7 @@ in the dev container:
 |---|---|
 | ESPHome: validate config / build firmware | `ai-on-the-edge-esp32cam.yaml` |
 | USB: build, flash and show logs / flash last build / show logs | port detected automatically |
-| USB: flash factory image (safe speed) / erase flash | esptool at 115200 baud |
+| USB: flash factory image with the default models (safe speed) / erase flash | esptool at 115200 baud |
 | USB: list serial ports | what the detection sees |
 | ESPHome: flash over the air (OTA) / logs (network) | asks for the host |
 | ESPHome: dashboard | |
@@ -497,7 +511,14 @@ Measured on an ESP32-CAM (ESP32-D0WD-V3, 240 MHz, PSRAM 80 MHz) with 8 digits
 * The processing task runs at the priority of the main loop (it ran at the idle priority before,
   which halved its share of core 1).
 * The picture for the web interface is encoded after the result has been published.
-* Image processing and the convolution kernel are compiled for speed (`-O2`), the rest for size.
+* The whole firmware is compiled for speed (`-O2`, `compiler_optimization: PERF`); it fits because
+  the models are not built in (88 % of the app partition).
+* The camera picture is decoded with Espressif's `esp_new_jpeg`: 640x480 in 175–190 ms instead of
+  410 ms (same pixels within rounding, checked on the device).
+* The flash is on for 500 ms before the picture instead of 2 s (see *Flash light*).
+
+A reading on the test device now takes about 4 s instead of 6 s (wait 0.58 s, decode 0.19 s,
+rotation 0.36 s, digits 2.4 s, dials 0.12 s).
 * The ESP32 has no LP core for this: its ULP coprocessor cannot reach PSRAM or the camera.
 
 The remaining time of a digit is about 60% convolution and 40% element-wise operations

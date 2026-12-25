@@ -112,11 +112,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
+          # factory image with the default models in the "models" partition (not in the firmware)
+          python3 esphome/tools/models_image.py .build/models.bin \
+            esphome/models/dig-cont_0900_s3_q.tflite esphome/models/ana-cont_1500_s2_q.tflite
+          python3 -m esptool --chip esp32 merge-bin -o .build/factory-models.bin \
+            0x0 .build/ai-meter/build/firmware.factory.bin 0x380000 .build/models.bin
+          mv .build/factory-models.bin .build/ai-meter/build/firmware.factory.bin  # also for the mirror
           cp .build/ai-meter/build/firmware.factory.bin "dist/ai-meter-${TAG}.factory.bin"
           cp .build/ai-meter/build/firmware.ota.bin "dist/ai-meter-${TAG}.ota.bin"
           (cd dist && sha256sum *.bin > SHA256SUMS)
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
-            --notes "Firmware version $VERSION. First flash: *.factory.bin at address 0 (USB, e.g. https://web.esphome.io). Updates: Device > Firmware in the web interface (or *.ota.bin with ESPHome OTA). Setup: connect to the WiFi ai-meter-<mac>."
+            --notes "Firmware version $VERSION. First flash: *.factory.bin at address 0 (USB, e.g. https://web.esphome.io); it includes the default models. Updates: Device > Firmware in the web interface (or *.ota.bin with ESPHome OTA). Setup: connect to the WiFi ai-meter-<mac>."
 
       # GitHub serves release files without CORS headers, so the web interface cannot download them.
       # The branch "firmware" holds the latest release (raw.githubusercontent.com allows CORS) with a
