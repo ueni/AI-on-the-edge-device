@@ -268,7 +268,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_HOSTNAME, default="{name}-{mac}"): _hostname,
             cv.Optional(CONF_TENSOR_ARENA_SIZE, default="800kB"): _byte_size,
             cv.Optional(CONF_IMAGE_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
-            cv.Optional(CONF_JPEG_QUALITY, default=85): cv.int_range(min=10, max=100),
+            # no effect any more: the web interface draws the aligned picture itself (kept for old configs)
+            cv.Optional(CONF_JPEG_QUALITY): cv.int_range(min=10, max=100),
             cv.Required(CONF_METERS): cv.All(
                 cv.ensure_list(METER_SCHEMA),
                 cv.Length(min=1),
@@ -427,7 +428,6 @@ async def to_code(config):
 
     cg.add(var.set_tensor_arena_size(config[CONF_TENSOR_ARENA_SIZE]))
     cg.add(var.set_image_timeout(config[CONF_IMAGE_TIMEOUT]))
-    cg.add(var.set_jpeg_quality(config[CONF_JPEG_QUALITY]))
 
     if CONF_DEFAULT_CONFIG in config:
         cg.add(var.set_default_config(config[CONF_DEFAULT_CONFIG]))

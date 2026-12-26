@@ -119,6 +119,34 @@ struct AlignmentResult {
 AlignmentResult align_image(RgbImage &img, RgbImage &tmp, ReferenceMarker &ref0, ReferenceMarker &ref1, int search_x,
                             int search_y, AlignmentAlgorithm algo, bool antialiasing);
 
+/// The processed picture (rotation and flip, then shift and rotation of the alignment) as a mapping to
+/// the decoded camera picture: render_region() computes only the pixels that are needed, with the same
+/// formulas as rotate_image() / translate_image() (identical pixels, no 640x480 work image).
+struct Geometry {
+  int raw_width{0}, raw_height{0};  ///< decoded camera picture
+  int width{0}, height{0};          ///< processed picture (swapped with flip)
+  bool antialiasing{false};
+  bool rotate{false};  ///< rotation / flip
+  float m1[2][3]{};
+  int dx{0}, dy{0};           ///< alignment: shift
+  bool align_rotate{false};   ///< alignment: rotation around the first marker
+  float m3[2][3]{};
+  /// Rotation (around the centre) and flip; clears the alignment.
+  void set(int raw_w, int raw_h, float angle, bool flip, bool aa);
+  void set_alignment(int dx, int dy, float angle, float cx, float cy);
+};
+
+/// Region (x, y, w, h) of the processed picture into `out` (allocated here): with `aligned` after the
+/// alignment, else after the rotation only. Pixels outside the processed picture get `outside`.
+/// Returns false without memory.
+bool render_region(const RgbImage &raw, const Geometry &g, bool aligned, int x, int y, int w, int h, RgbImage &out,
+                   uint8_t outside);
+
+/// align_image() on the mapping: the markers are searched in their search ranges only (rendered into
+/// `patch`), the result goes into the alignment of `g`.
+AlignmentResult align_markers(const RgbImage &raw, Geometry &g, ReferenceMarker &ref0, ReferenceMarker &ref1,
+                              int search_x, int search_y, AlignmentAlgorithm algo, RgbImage &patch);
+
 /// Cut the region (x, y, w, h) of `src` and resample it to the size of `dst` (dst must be allocated).
 /// Uses a separable Mitchell filter, like stbir_resize_uint8 in the original firmware.
 /// Returns false when the scratch buffer cannot be allocated.
