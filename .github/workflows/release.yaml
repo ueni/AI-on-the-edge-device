@@ -116,11 +116,12 @@ jobs:
       - name: SBOM and licenses
         run: |
           pip install esp-idf-sbom reuse
+          # check the sources before generated files exist (dist/ is git-ignored as well)
+          reuse lint
           mkdir -p dist
+          reuse spdx -o "dist/ai-meter-${TAG}.source.spdx"
           python3 esphome/tools/sbom.py .build/ai-meter "$TAG" "dist/ai-meter-${TAG}.sbom"
           mv "dist/ai-meter-${TAG}.sbom.licenses.txt" "dist/ai-meter-${TAG}.licenses.txt"
-          reuse lint
-          reuse spdx -o "dist/ai-meter-${TAG}.source.spdx"
 
       - name: Release
         env:
