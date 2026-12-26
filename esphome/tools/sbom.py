@@ -11,6 +11,10 @@ Runs Espressif's esp-idf-sbom on the ESP-IDF build that ESPHome made and writes 
 - ESPHome (its C++ runtime is compiled into the firmware) and our component as subpackages,
 - the license of every downloaded component without one, as its LICENSE file states it.
 
+Afterwards it adds the web interface (web/index.html, a single page without third-party code that is
+embedded gzip-compressed in the firmware) as its own package, contained in our component, with
+its SHA-256 and license.
+
 It also writes <output prefix>.licenses.txt: the license texts of the firmware, ESPHome, ESP-IDF
 and every downloaded component (MIT and Apache-2.0 ask to pass them on with the binaries).
 
@@ -18,6 +22,7 @@ Usage: sbom.py <ESPHome build dir, e.g. ~/.esphome-data/build/ai-meter> <version
 Needs: pip install esp-idf-sbom; IDF_PATH is taken from project_description.json.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -26,6 +31,10 @@ import sys
 
 REPO = "https://github.com/ueni/ESPHome-AI-Meter"
 SUPPLIER = "Person: Nico Ueberfeldt"
+WEBAPP = Path(__file__).resolve().parent.parent / "components" / "ai_on_the_edge" / "web" / "index.html"
+WEBAPP_NAME = "esphome-ai-meter-webapp"
+WEBAPP_DESC = "Web interface (setup, live view, settings): one HTML page without third-party code, embedded in the firmware"
+WEBAPP_LICENSE = "GPL-3.0-or-later"
 
 
 def yaml_str(s):
@@ -108,8 +117,62 @@ def main():
     common = ["esp-idf-sbom", "create", "--file-tags", str(desc)]
     subprocess.run([*common, "-o", f"{out}.spdx"], check=True, env=env)
     subprocess.run([*common, "--format", "cyclonedx-json", "-o", f"{out}.cdx.json"], check=True, env=env)
+    add_webapp(Path(f"{out}.spdx"), Path(f"{out}.cdx.json"), version)
     write_license_texts(build, Path(idf_path), Path(f"{out}.licenses.txt"))
     print(f"SBOM: {out}.spdx, {out}.cdx.json; license texts: {out}.licenses.txt")
+
+
+def add_webapp(spdx, cdx, version):
+    """Add the web interface as a package to both SBOMs, contained in our component (or the firmware)."""
+    sha = hashlib.sha256(WEBAPP.read_bytes()).hexdigest()
+    purl = f"pkg:github/ueni/ESPHome-AI-Meter@{version}#esphome/components/ai_on_the_edge/web"
+
+    text = spdx.read_text(encoding="utf-8")
+    parent = "SPDXRef-SUBPACKAGE-src-esphome-components-ai-on-the-edge"
+    if f"SPDXID: {parent}\n" not in text:
+        parent = text.split("DESCRIBES ", 1)[1].split()[0]
+    text = text.rstrip("\n") + "\n\n" + "\n".join([
+        f"# {WEBAPP_NAME}",
+        f"PackageName: {WEBAPP_NAME}",
+        f"PackageSummary: <text>{WEBAPP_DESC}</text>",
+        "SPDXID: SPDXRef-WEBAPP",
+        f"PackageVersion: {version}",
+        f"PackageSupplier: {SUPPLIER}",
+        f"PackageDownloadLocation: {REPO}",
+        "FilesAnalyzed: false",
+        f"PackageChecksum: SHA256: {sha}",
+        f"PackageLicenseConcluded: {WEBAPP_LICENSE}",
+        f"PackageLicenseDeclared: {WEBAPP_LICENSE}",
+        "PackageCopyrightText: <text>2026 Nico Ueberfeldt</text>",
+        f"ExternalRef: PACKAGE-MANAGER purl {purl}",
+        f"Relationship: {parent} CONTAINS SPDXRef-WEBAPP",
+    ]) + "\n"
+    spdx.write_text(text, encoding="utf-8")
+
+    bom = json.loads(cdx.read_text(encoding="utf-8"))
+    comps = bom.setdefault("components", [])
+    parent = next((c["bom-ref"] for c in comps if c.get("name") == "ai_on_the_edge" and "bom-ref" in c),
+                  bom["metadata"]["component"]["bom-ref"])
+    comps.append({
+        "type": "application",
+        "bom-ref": "WEBAPP",
+        "name": WEBAPP_NAME,
+        "version": version,
+        "supplier": {"name": SUPPLIER.split(": ", 1)[1]},
+        "description": WEBAPP_DESC,
+        "licenses": [{"expression": WEBAPP_LICENSE, "acknowledgement": "declared"}],
+        "hashes": [{"alg": "SHA-256", "content": sha}],
+        "purl": purl,
+        "copyright": "2026 Nico Ueberfeldt",
+    })
+    deps = bom.setdefault("dependencies", [])
+    entry = next((d for d in deps if d.get("ref") == parent), None)
+    if entry is None:
+        entry = {"ref": parent, "dependsOn": []}
+        deps.append(entry)
+    entry.setdefault("dependsOn", []).append("WEBAPP")
+    deps.append({"ref": "WEBAPP", "dependsOn": []})
+    cdx.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
 
 
 def first_license_file(directory):
