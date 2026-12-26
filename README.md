@@ -11,8 +11,8 @@ by jomjol and [its contributors](https://github.com/jomjol/AI-on-the-edge-device
 the proven reading (alignment, digit and dial recognition, plausibility checks) and its trained
 models. On top of that, this version concentrates on three things:
 
-* **Performance:** a reading takes about 3 seconds instead of half a minute. Both processor cores
-  work on it, and the results are exactly the same as before.
+* **Performance:** a reading is about 8 times faster than in the original firmware on the same
+  hardware. Both processor cores work on it, and the results are exactly the same as before.
 * **Stability:** the WiFi stays stable while the camera works. A failed update rolls back by itself.
   If the network is gone, the device opens its own access point so you can always reach it.
 * **Ease of use with Home Assistant:** the device runs on [ESPHome](https://esphome.io). Home
@@ -34,8 +34,9 @@ needed.** The whole setup happens in the browser, also on your phone.
   see right away what the device reads.
 * **Home Assistant without fuss:** the device shows up by itself. Choose water, gas, electricity
   or heat, and it lands in the right place of the Energy dashboard.
-* **Fast:** a reading takes about 3 seconds, so the meter can be read as often as every 30 seconds,
-  with the flash on only briefly.
+* **Fast:** a reading is about 8 times faster than in the original firmware, so the meter can be
+  read much more often, and the flash is on for a quarter of the time. How long a reading takes
+  depends on your setup (number of digits and dials, alignment, camera).
 * **Reliable markers:** the picture is aligned with two reference points. They're found even
   when the light changes, and the page tells you whether a point is a good choice.
 * **Models with one click:** the recommended models come with the firmware. Others can be chosen in
