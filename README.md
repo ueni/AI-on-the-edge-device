@@ -4,7 +4,6 @@
 
 <p align="center">
   <a href="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/build.yaml"><img alt="Build" src="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/build.yaml/badge.svg?branch=ESPHome"></a>
-  <a href="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/tests.yaml"><img alt="Tests" src="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/tests.yaml/badge.svg?branch=ESPHome"></a>
   <a href="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/release.yaml"><img alt="Release build" src="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/release.yaml/badge.svg"></a>
   <a href="https://github.com/ueni/ESPHome-AI-Meter/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ueni/ESPHome-AI-Meter?label=release"></a>
   <a href="https://github.com/sponsors/ueni"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors"></a>
