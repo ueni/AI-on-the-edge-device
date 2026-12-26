@@ -62,6 +62,37 @@ struct Roi {
 
 /// One meter value, consisting of digit and/or analog ROIs ("NUMBER" of the original firmware).
 /// The entities are declared in YAML, the ROIs and settings come from the web configuration.
+/// A meter type chosen in the web interface (Device > Home Assistant): indices into the entity string
+/// tables of ESPHome, registered at build time (sensor.py)
+struct MeterType {
+  const char *key;
+  uint8_t device_class, unit, rate_unit, icon;
+};
+
+#ifdef USE_SENSOR
+/// Value, rate and change of a meter: device class, unit and icon follow the meter type. Home
+/// Assistant reads them when it connects, so a change takes effect after a restart.
+class MeterSensor : public sensor::Sensor {
+ public:
+  static constexpr uint8_t KEEP = 0xFF;
+  void set_entity_strings(uint8_t device_class, uint8_t unit, uint8_t icon) {
+#ifdef USE_ENTITY_DEVICE_CLASS
+    if (device_class != KEEP)
+      this->device_class_idx_ = device_class;
+#endif
+#ifdef USE_ENTITY_UNIT_OF_MEASUREMENT
+    if (unit != KEEP)
+      this->uom_idx_ = unit;
+#endif
+#ifdef USE_ENTITY_ICON
+    if (icon != KEEP)
+      this->icon_idx_ = icon;
+#endif
+  }
+};
+#endif
+
+class AiOnTheEdge;
 class MeterNumber {
  public:
   explicit MeterNumber(const char *name) : name_(name) {}
@@ -72,10 +103,13 @@ class MeterNumber {
   std::vector<std::unique_ptr<Roi>> &analogs() { return this->analogs_; }
 
 #ifdef USE_SENSOR
-  void set_value_sensor(sensor::Sensor *s) { this->value_sensor_ = s; }
-  void set_rate_sensor(sensor::Sensor *s) { this->rate_sensor_ = s; }
-  void set_change_sensor(sensor::Sensor *s) { this->change_sensor_ = s; }
+  void set_value_sensor(MeterSensor *s) { this->value_sensor_ = s; }
+  void set_rate_sensor(MeterSensor *s) { this->rate_sensor_ = s; }
+  void set_change_sensor(MeterSensor *s) { this->change_sensor_ = s; }
 #endif
+  /// Device class and unit of the value as in the YAML ("water · m³"), before a meter type applies
+  std::string yaml_type() const;
+  void apply_type(const MeterType &t);
 #ifdef USE_TEXT_SENSOR
   void set_raw_sensor(text_sensor::TextSensor *s) { this->raw_sensor_ = s; }
   void set_error_sensor(text_sensor::TextSensor *s) { this->error_sensor_ = s; }
@@ -93,6 +127,7 @@ class MeterNumber {
   void set_previous_value(double value, time_t now);
 
  protected:
+  friend class AiOnTheEdge;
   void save_previous_value_();
 
   std::string name_;
@@ -111,9 +146,10 @@ class MeterNumber {
   void fix_uptime_timestamp_();
 
 #ifdef USE_SENSOR
-  sensor::Sensor *value_sensor_{nullptr};
-  sensor::Sensor *rate_sensor_{nullptr};
-  sensor::Sensor *change_sensor_{nullptr};
+  MeterSensor *value_sensor_{nullptr};
+  MeterSensor *rate_sensor_{nullptr};
+  MeterSensor *change_sensor_{nullptr};
+  std::string yaml_type_;
 #endif
 #ifdef USE_TEXT_SENSOR
   text_sensor::TextSensor *raw_sensor_{nullptr};
@@ -257,6 +293,9 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
 #endif
 #ifdef USE_SENSOR
   void set_duration_sensor(sensor::Sensor *s) { this->duration_sensor_ = s; }
+  void add_meter_type(const char *key, uint8_t device_class, uint8_t unit, uint8_t rate_unit, uint8_t icon) {
+    this->meter_types_.push_back({key, device_class, unit, rate_unit, icon});
+  }
 #endif
 
   /// Start a new reading now (same as component.update).
@@ -368,6 +407,9 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   uint8_t *arena_{nullptr};
   uint32_t image_timeout_{20000};
   std::vector<MeterNumber *> numbers_;
+  std::vector<MeterType> meter_types_;
+  std::vector<uint8_t> meter_type_sel_;  ///< per meter: 0 = as in the YAML, else meter_types_[n - 1]
+  void load_meter_types_();
 
   // Pipeline state, shared with the processing task
   std::atomic<FlowState> state_{FlowState::IDLE};
