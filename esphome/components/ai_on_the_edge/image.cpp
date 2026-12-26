@@ -168,82 +168,171 @@ bool jpeg_dimensions(const uint8_t *data, size_t len, int *width, int *height) {
 // reaching into the gap would otherwise be matched against the opposite colour.
 static constexpr uint8_t FILL_VALUE = 0;
 
-void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy, bool antialiasing, bool flip) {
-  if (!img.valid() || img.data() == nullptr || (angle == 0.0f && !flip))
-    return;
-  int org_width = img.width();
-  int org_height = img.height();
+// Matrix of rotate_image: maps a target pixel to its source pixel
+static void rotation_matrix(float angle, float cx, float cy, bool flip, int org_width, int org_height, float m[2][3]) {
   float x_center = cx;
   float y_center = cy;
-  float rad = angle / 180.0f * (float) M_PI;
-
+  const float rad = angle / 180.0f * (float) M_PI;
   if (flip) {
-    img.swap_dimensions();
     x_center = x_center - (org_width / 2) + (org_height / 2);
     y_center = y_center + (org_width / 2) - (org_height / 2);
   }
-  const int width = img.width();
-  const int height = img.height();
-  if (!tmp.allocate(width, height))
-    return;
-
-  float m[2][3];
   m[0][0] = cosf(rad);
   m[0][1] = sinf(rad);
   m[0][2] = (1 - m[0][0]) * x_center - m[0][1] * y_center;
   m[1][0] = -m[0][1];
   m[1][1] = m[0][0];
   m[1][2] = m[0][1] * x_center + (1 - m[0][0]) * y_center;
-
   if (flip) {
     m[0][2] = m[0][2] + (org_width / 2) - (org_height / 2);
     m[1][2] = m[1][2] - (org_width / 2) + (org_height / 2);
   }
+}
 
+// One target pixel of a rotation: get(xs, ys, out) delivers the source pixel for 0 <= xs < sw, 0 <= ys < sh
+template<typename Get>
+static inline void rotate_pixel(const float m[2][3], int x, int y, bool antialiasing, int sw, int sh, Get &&get,
+                                uint8_t *p_target) {
+  if (!antialiasing) {
+    int x_source = int(m[0][0] * x + m[0][1] * y) + int(m[0][2]);
+    int y_source = int(m[1][0] * x + m[1][1] * y) + int(m[1][2]);
+    if (x_source >= 0 && x_source < sw && y_source >= 0 && y_source < sh) {
+      get(x_source, y_source, p_target);
+    } else {
+      p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
+    }
+  } else {
+    float x_source = m[0][0] * x + m[0][1] * y + m[0][2];
+    float y_source = m[1][0] * x + m[1][1] * y + m[1][2];
+    // floor, not truncation: for -1 < source < 0 truncation gave weights outside 0..1 at the border
+    int x1 = (int) floorf(x_source), x2 = x1 + 1;
+    int y1 = (int) floorf(y_source), y2 = y1 + 1;
+    if (x1 >= 0 && x2 < sw && y1 >= 0 && y2 < sh) {
+      float fx = x2 - x_source, fy = y2 - y_source;
+      float q_ul = fx * fy, q_ur = (1 - fx) * fy, q_ol = fx * (1 - fy), q_or = (1 - fx) * (1 - fy);
+      uint8_t p_ul[3], p_ur[3], p_ol[3], p_or[3];
+      get(x1, y1, p_ul);
+      get(x2, y1, p_ur);
+      get(x1, y2, p_ol);
+      get(x2, y2, p_or);
+      for (int c = 0; c < 3; c++) {
+        const float v = p_ul[c] * q_ul + p_ur[c] * q_ur + p_ol[c] * q_ol + p_or[c] * q_or;
+        p_target[c] = (uint8_t) (v <= 0 ? 0 : (v >= 255 ? 255 : v));
+      }
+    } else {
+      p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
+    }
+  }
+}
+
+void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy, bool antialiasing, bool flip) {
+  if (!img.valid() || img.data() == nullptr || (angle == 0.0f && !flip))
+    return;
+  const int org_width = img.width();
+  const int org_height = img.height();
+  float m[2][3];
+  rotation_matrix(angle, cx, cy, flip, org_width, org_height, m);
+  if (flip)
+    img.swap_dimensions();
+  const int width = img.width();
+  const int height = img.height();
+  if (!tmp.allocate(width, height))
+    return;
   const uint8_t *src = img.data();
   uint8_t *dst = tmp.data();
-
+  auto get = [src, org_width](int xs, int ys, uint8_t *out) {
+    const uint8_t *p = src + 3 * ((size_t) ys * org_width + xs);
+    out[0] = p[0];
+    out[1] = p[1];
+    out[2] = p[2];
+  };
   // rows in blocks on both cores
   parallel_for(height, 16, [&](int y_begin, int y_end) {
-    for (int y = y_begin; y < y_end; ++y) {
-      for (int x = 0; x < width; ++x) {
-        uint8_t *p_target = dst + 3 * ((size_t) y * width + x);
-        if (!antialiasing) {
-          int x_source = int(m[0][0] * x + m[0][1] * y) + int(m[0][2]);
-          int y_source = int(m[1][0] * x + m[1][1] * y) + int(m[1][2]);
-          if (x_source >= 0 && x_source < org_width && y_source >= 0 && y_source < org_height) {
-            const uint8_t *p = src + 3 * ((size_t) y_source * org_width + x_source);
-            p_target[0] = p[0];
-            p_target[1] = p[1];
-            p_target[2] = p[2];
-          } else {
-            p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
-          }
+    for (int y = y_begin; y < y_end; ++y)
+      for (int x = 0; x < width; ++x)
+        rotate_pixel(m, x, y, antialiasing, org_width, org_height, get, dst + 3 * ((size_t) y * width + x));
+  });
+  img.swap(tmp);  // the result is in tmp: exchange instead of copying the whole frame
+}
+
+void Geometry::set(int raw_w, int raw_h, float angle, bool flip, bool aa) {
+  this->raw_width = raw_w;
+  this->raw_height = raw_h;
+  this->width = flip ? raw_h : raw_w;
+  this->height = flip ? raw_w : raw_h;
+  this->antialiasing = aa;
+  this->rotate = angle != 0.0f || flip;
+  rotation_matrix(angle, raw_w / 2.0f, raw_h / 2.0f, flip, raw_w, raw_h, this->m1);
+  this->dx = this->dy = 0;
+  this->align_rotate = false;
+}
+
+void Geometry::set_alignment(int dx, int dy, float angle, float cx, float cy) {
+  this->dx = dx;
+  this->dy = dy;
+  this->align_rotate = angle != 0.0f;
+  rotation_matrix(angle, cx, cy, false, this->width, this->height, this->m3);
+}
+
+// The stages of the pipeline for one pixel (x, y inside the processed picture)
+static inline void pixel_rotated(const RgbImage &raw, const Geometry &g, int x, int y, uint8_t *out) {
+  if (!g.rotate) {
+    const uint8_t *p = raw.pixel(x, y);
+    out[0] = p[0];
+    out[1] = p[1];
+    out[2] = p[2];
+    return;
+  }
+  rotate_pixel(g.m1, x, y, g.antialiasing, raw.width(), raw.height(),
+               [&raw](int xs, int ys, uint8_t *o) {
+                 const uint8_t *p = raw.pixel(xs, ys);
+                 o[0] = p[0];
+                 o[1] = p[1];
+                 o[2] = p[2];
+               },
+               out);
+}
+
+static inline void pixel_shifted(const RgbImage &raw, const Geometry &g, int x, int y, uint8_t *out) {
+  const int xs = x - g.dx, ys = y - g.dy;  // translate_image
+  if (xs >= 0 && xs < g.width && ys >= 0 && ys < g.height) {
+    pixel_rotated(raw, g, xs, ys, out);
+  } else {
+    out[0] = out[1] = out[2] = FILL_VALUE;
+  }
+}
+
+static inline void pixel_aligned(const RgbImage &raw, const Geometry &g, int x, int y, uint8_t *out) {
+  if (!g.align_rotate) {
+    pixel_shifted(raw, g, x, y, out);
+    return;
+  }
+  rotate_pixel(g.m3, x, y, g.antialiasing, g.width, g.height,
+               [&raw, &g](int xs, int ys, uint8_t *o) { pixel_shifted(raw, g, xs, ys, o); }, out);
+}
+
+bool render_region(const RgbImage &raw, const Geometry &g, bool aligned, int x0, int y0, int w, int h, RgbImage &out,
+                   uint8_t outside) {
+  if (!raw.valid() || w <= 0 || h <= 0 || !out.allocate(w, h))
+    return false;
+  uint8_t *dst = out.data();
+  parallel_for(h, 4, [&](int y_begin, int y_end) {
+    for (int j = y_begin; j < y_end; j++) {
+      const int y = y0 + j;
+      for (int i = 0; i < w; i++) {
+        const int x = x0 + i;
+        uint8_t *p = dst + 3 * ((size_t) j * w + i);
+        if (x < 0 || x >= g.width || y < 0 || y >= g.height) {
+          p[0] = p[1] = p[2] = outside;
+        } else if (aligned) {
+          pixel_aligned(raw, g, x, y, p);
         } else {
-          float x_source = m[0][0] * x + m[0][1] * y + m[0][2];
-          float y_source = m[1][0] * x + m[1][1] * y + m[1][2];
-          // floor, not truncation: for -1 < source < 0 truncation gave weights outside 0..1 at the border
-          int x1 = (int) floorf(x_source), x2 = x1 + 1;
-          int y1 = (int) floorf(y_source), y2 = y1 + 1;
-          if (x1 >= 0 && x2 < org_width && y1 >= 0 && y2 < org_height) {
-            float fx = x2 - x_source, fy = y2 - y_source;
-            float q_ul = fx * fy, q_ur = (1 - fx) * fy, q_ol = fx * (1 - fy), q_or = (1 - fx) * (1 - fy);
-            const uint8_t *p_ul = src + 3 * ((size_t) y1 * org_width + x1);
-            const uint8_t *p_ur = src + 3 * ((size_t) y1 * org_width + x2);
-            const uint8_t *p_ol = src + 3 * ((size_t) y2 * org_width + x1);
-            const uint8_t *p_or = src + 3 * ((size_t) y2 * org_width + x2);
-            for (int c = 0; c < 3; c++) {
-              const float v = p_ul[c] * q_ul + p_ur[c] * q_ur + p_ol[c] * q_ol + p_or[c] * q_or;
-              p_target[c] = (uint8_t) (v <= 0 ? 0 : (v >= 255 ? 255 : v));
-            }
-          } else {
-            p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
-          }
+          pixel_rotated(raw, g, x, y, p);
         }
       }
     }
   });
-  img.swap(tmp);  // the result is in tmp: exchange instead of copying the whole frame
+  return true;
 }
 
 void translate_image(RgbImage &img, RgbImage &tmp, int dx, int dy) {
@@ -458,6 +547,63 @@ AlignmentResult align_image(RgbImage &img, RgbImage &tmp, ReferenceMarker &ref0,
 
   translate_image(img, tmp, res.dx, res.dy);
   rotate_image(img, tmp, res.angle, (float) ref0.target_x, (float) ref0.target_y, antialiasing);
+  return res;
+}
+
+// find_template on the rotated picture, of which only the search range (and the last position of the
+// fast algorithm) is rendered. The marker coordinates are moved into the region and back; the search
+// range inside the region is the same as in the whole picture (the region ends at its borders).
+static bool find_in_region(const RgbImage &raw, const Geometry &g, ReferenceMarker &marker, int search_x,
+                           int search_y, AlignmentAlgorithm algo, RgbImage &patch) {
+  const int W = g.width, H = g.height, tw = marker.image.width(), th = marker.image.height();
+  int x0 = 0, y0 = 0, x1 = W, y1 = H;  // whole picture where the search range is degenerate
+  if (marker.image.valid() && tw <= W && th <= H) {
+    const int sx = search_x <= 0 ? W : search_x, sy = search_y <= 0 ? H : search_y;
+    const int x_start = std::max(marker.target_x - sx, 0), x_stop = std::min(marker.target_x + sx, W - tw);
+    const int y_start = std::max(marker.target_y - sy, 0), y_stop = std::min(marker.target_y + sy, H - th);
+    if (x_start <= x_stop && y_start <= y_stop) {
+      x0 = x_start, x1 = x_stop + tw, y0 = y_start, y1 = y_stop + th;
+      if (algo == AlignmentAlgorithm::FAST && marker.fast_x > -1 && marker.fast_y > -1 && marker.fast_x <= W - tw &&
+          marker.fast_y <= H - th) {
+        x0 = std::min(x0, marker.fast_x), x1 = std::max(x1, marker.fast_x + tw);
+        y0 = std::min(y0, marker.fast_y), y1 = std::max(y1, marker.fast_y + th);
+      }
+    }
+  }
+  if (!render_region(raw, g, false, x0, y0, x1 - x0, y1 - y0, patch, FILL_VALUE)) {
+    marker.found_x = marker.target_x;
+    marker.found_y = marker.target_y;
+    return false;
+  }
+  auto move = [&marker](int dx, int dy) {
+    marker.target_x += dx, marker.target_y += dy;
+    marker.found_x += dx, marker.found_y += dy;
+    marker.fast_x += dx, marker.fast_y += dy;  // -1 (none) stays below 0 inside the region and is -1 again
+  };
+  move(-x0, -y0);
+  const bool fast = find_template(patch, marker, search_x, search_y, algo);
+  move(x0, y0);
+  return fast;
+}
+
+AlignmentResult align_markers(const RgbImage &raw, Geometry &g, ReferenceMarker &ref0, ReferenceMarker &ref1,
+                              int search_x, int search_y, AlignmentAlgorithm algo, RgbImage &patch) {
+  AlignmentResult res;
+  bool similar0 = find_in_region(raw, g, ref0, search_x, search_y, algo, patch);
+  bool similar1 = find_in_region(raw, g, ref1, search_x, search_y, algo, patch);
+  res.fast_hit = similar0 && similar1;
+
+  res.dx = ref0.target_x - ref0.found_x;
+  res.dy = ref0.target_y - ref0.found_y;
+
+  int r0_x = ref0.target_x, r0_y = ref0.target_y;
+  int r1_x = ref1.target_x, r1_y = ref1.target_y;
+
+  float w_org = atan2f((float) (ref1.found_y - ref0.found_y), (float) (ref1.found_x - ref0.found_x));
+  float w_ist = atan2f((float) (r1_y - r0_y), (float) (r1_x - r0_x));
+  res.angle = (w_ist - w_org) * 180.0f / (float) M_PI;
+
+  g.set_alignment(res.dx, res.dy, res.angle, (float) ref0.target_x, (float) ref0.target_y);
   return res;
 }
 
