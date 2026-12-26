@@ -50,8 +50,11 @@ The models live in the 512 kB `models` partition, not in the firmware: the two d
 take 369 kB, and without them the firmware fits compiled for speed (`-O2`). The factory image of
 a release and the VS Code task *USB: flash factory image with the default models* write them
 (`tools/models_image.py` builds the partition image). Other models are loaded in the web
-interface (*Device › Models*) without building the firmware again; a slot without a model shows
-a hint there.
+interface (*Device › Models*) without building the firmware again; a bar there shows the space
+used (stored and uncompressed) of the partition. When a model the meter needs is missing (empty
+partition, damaged model, or models a firmware cannot read), the page offers to install the
+default models: the browser downloads them from GitHub and uploads them (without internet, e.g.
+in access point mode, download them on a computer and load them in *Device › Models*).
 
 **Updating from a firmware with built-in models (1.0.x):** upload the models in *Device ›
 Models* first (the recommended ones are in the list), then update: the new firmware has none
@@ -100,7 +103,6 @@ ai_on_the_edge:
   flash_tx_power: 8.5dBm     # WiFi transmit power while the flash is on (brownouts); 0dBm: unchanged
   tensor_arena_size: 800kB   # in PSRAM, shared by both models
   image_timeout: 20s
-  jpeg_quality: 85           # of the aligned image in the web interface
   meters:
     - id: main_meter
       name: main             # name used in the web interface and the actions
@@ -243,11 +245,18 @@ a summary (network, address, version, models).
   anything is sent: TFLite schema, RGB input, number of outputs (→ model type, e.g.
   `digit_hybrid10`), only operators the firmware contains, the free space, and whether it is a
   digit or a dial model. It then uploads it with a header (size, CRC-32, type). The device writes
-  it while it arrives, checks size and CRC, and only then uses it. A failed upload leaves the slot empty
+  it while it arrives, checks size and CRC, and only then uses it. The page compresses the model
+  first (raw deflate with the browser's `CompressionStream`, about 15 % smaller); the device
+  decompresses it into PSRAM with the decoder in the ROM of the ESP32 (130 ms for the digit model,
+  once after the upload and at the start). Models stored by older versions (uncompressed) are still
+  used. A failed upload leaves the slot empty
   in flash (the built-in model is used, if there is one); on the SD card the previous model stays. *Use built-in model* (*Remove model* without one) removes the uploaded one. No
-  reading runs during an upload. With `model_storage: flash` the digit model may be up to 316 kB
-  and the dial model up to 188 kB (all models of the project except the old 348 kB
-  `dig-class11_1701_s2` fit).
+  reading runs during an upload. With `model_storage: flash` both models share the 512 kB of the
+  partition: the digit model starts at the beginning, the dial model ends at the end, and each may
+  use what the other leaves free (with the default dial model, a digit model of up to about 460 kB
+  compressed; before, the slots were fixed at 316 and 188 kB). A digit model that needs the room
+  moves the dial model to the end (dial models stored by older versions sit at 320 kB). All
+  models of the project fit, also the 348 kB `dig-class11_1701_s2`.
 * **Network**: the address comes from DHCP. Without a DHCP answer (or a reachable WiFi) the device
   opens its access point `ai-meter-<mac>` after `ap_timeout` (90 s) and keeps trying to connect
   meanwhile; the web interface is then at http://192.168.4.1/aiote. Optionally own DNS servers
@@ -365,7 +374,6 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 | POST | `/aiote/model/digit/delete`, `/aiote/model/analog/delete` | Remove the uploaded model |
 | POST | `/aiote/network` | Network and NTP settings (JSON, keys as in `/aiote/device` → `network.settings`) |
 | GET/POST | `/aiote/config` | Configuration (JSON, see below) |
-| GET | `/aiote/image.jpg` | Last image after rotation and alignment |
 | GET | `/aiote/raw.jpg` | Last image from the camera |
 | GET/POST | `/aiote/marker0`, `/aiote/marker1` | Marker: `uint16 x, y, w, h` (little endian) + RGB data |
 | POST | `/aiote/trigger` | Take a reading |
@@ -511,7 +519,14 @@ Measured on an ESP32-CAM (ESP32-D0WD-V3, 240 MHz, PSRAM 80 MHz) with 8 digits
   rotation; core 0 also runs WiFi, which takes precedence (higher priority).
 * The processing task runs at the priority of the main loop (it ran at the idle priority before,
   which halved its share of core 1).
-* The picture for the web interface is encoded after the result has been published.
+* The picture is not rotated or aligned as a whole (`Geometry` in `image.cpp`): the rotation, flip
+  and alignment map every pixel of the processed picture to the camera picture, and only the marker
+  search ranges and the ROIs are computed, with the same formulas (bit-identical ROIs, tested in
+  `tests/image/` for rotations, flip, antialiasing, all alignment algorithms and ROIs at the
+  border). Rotation 370 ms → 1 ms, the alignment no longer rotates the picture a second time, and
+  the 640x480 work image (900 kB PSRAM) is gone. The web interface draws the aligned picture from
+  the camera picture and the alignment in the status, as it already drew the rotation preview; the
+  JPEG encoding after every reading (0.57 s) is gone with it (`jpeg_quality` has no effect any more).
 * The whole firmware is compiled for speed (`-O2`, `compiler_optimization: PERF`); it fits because
   the models are not built in (88 % of the app partition).
 * The camera picture is decoded with Espressif's `esp_new_jpeg`: 640x480 in 175–190 ms instead of
@@ -525,8 +540,8 @@ Measured on an ESP32-CAM (ESP32-D0WD-V3, 240 MHz, PSRAM 80 MHz) with 8 digits
   digits take 0.4 s less (MUL 204 → 113 ms, ADD 405 → 211 ms, LeakyReLU 177 → 60 ms).
 * The ESP32 has no LP core for this: its ULP coprocessor cannot reach PSRAM or the camera.
 
-A reading on the test device now takes about 3.5 s instead of 6 s (wait 0.58 s, decode 0.19 s,
-rotation 0.37 s, 5 digits 2.0 s, 1 dial 0.12 s).
+A reading on the test device now takes about 3.3 s instead of 6 s (wait 0.58 s, decode 0.18 s,
+rotation 0 s, 5 digits 2.0 s, 1 dial 0.12 s; the marker search adds 0.36 s with alignment).
 
 Of the digits, three quarters are now convolution (1.5 s for five). The element-wise layers are
 limited by the memory access: the tensors are in PSRAM (the digit model needs 87 kB, the largest

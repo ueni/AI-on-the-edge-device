@@ -1015,7 +1015,8 @@ void AiOnTheEdge::loop() {
   if (state == FlowState::UPDATING_MODEL) {
     bool done = false;
     if (this->select_pending_.load() != 0 && xSemaphoreTake(this->store_mutex_, 0) == pdTRUE) {
-      const uint8_t pending = this->select_pending_.exchange(0);
+      // + the analog model, if a digit upload moved it to make room (its data is elsewhere now)
+      const uint8_t pending = this->select_pending_.exchange(0) | (this->store_.take_moved() ? 2 : 0);
       for (int slot = 0; slot < 2; slot++) {
         if (pending & (1 << slot))
           this->select_model_(slot);
@@ -1030,6 +1031,8 @@ void AiOnTheEdge::loop() {
         this->select_model_(this->upload_slot_);
         this->upload_slot_ = -1;
       }
+      if (this->store_.take_moved())
+        this->select_model_(1);
       done = true;
       xSemaphoreGive(this->store_mutex_);
     }
@@ -1333,16 +1336,10 @@ void AiOnTheEdge::processing_task_(void *arg) {
              ", digits %" PRIu32 ", analogs %" PRIu32 ")",
              self->duration_, t.decode, t.rotate, t.align, t.digits, t.analogs);
     self->state_ = ok ? FlowState::DONE : FlowState::FAILED;
-    // The result goes out now; the picture for the web interface follows (image_seq tells the page).
-    // A new reading waits for it: its notification stays pending until this task takes it.
-    if (self->encode_pending_) {
-      self->encode_pending_ = false;
-      const uint32_t start = millis();
-      self->encode_debug_image_();
-      self->times_.encode = millis() - start;
-      self->image_seq_++;
-      self->status_dirty_ = true;
-    }
+    // The web interface draws the aligned picture from the camera picture and the alignment of the
+    // status: image_seq tells it that both belong to the new reading
+    self->image_seq_++;
+    self->status_dirty_ = true;
   }
 }
 
@@ -1393,29 +1390,6 @@ bool AiOnTheEdge::decode_image_() {
     this->error_ = "JPEG decoding failed";
     return false;
   }
-#ifdef AIOTE_JPEG_VERIFY
-  {
-    auto *ref = (uint8_t *) heap_caps_malloc(this->image_.size(), MALLOC_CAP_SPIRAM);
-    if (ref != nullptr && fmt2rgb888(jpeg.get(), len, PIXFORMAT_JPEG, ref)) {
-      uint64_t same = 0, swapped = 0;
-      const uint8_t *a = this->image_.data();
-      for (size_t i = 0; i + 2 < this->image_.size(); i += 3) {
-        same += std::abs(a[i] - ref[i]) + std::abs(a[i + 2] - ref[i + 2]);
-        swapped += std::abs(a[i] - ref[i + 2]) + std::abs(a[i + 2] - ref[i]);
-      }
-      const uint32_t t0 = millis();
-      fmt2rgb888(jpeg.get(), len, PIXFORMAT_JPEG, ref);
-      const uint32_t t_old = millis() - t0;
-      const uint32_t t1 = millis();
-      decode_jpeg_rgb888(jpeg.get(), len, this->image_.data(), this->image_.size());
-      const uint32_t t_new = millis() - t1;
-      const double n = this->image_.size() / 3.0 * 2;
-      ESP_LOGI(TAG, "JPEG check: mean diff %.2f (R/B swapped %.2f), old %u ms, new %u ms", same / n, swapped / n,
-               (unsigned) t_old, (unsigned) t_new);
-    }
-    heap_caps_free(ref);
-  }
-#endif
 #else
   if (!fmt2rgb888(jpeg.get(), len, PIXFORMAT_JPEG, this->image_.data())) {
     this->error_ = "JPEG decoding failed";
@@ -1423,7 +1397,7 @@ bool AiOnTheEdge::decode_image_() {
   }
 #endif
   // Note: fmt2rgb888 of esp32-camera 2.x returns R, G, B, as the models expect (verified in the QEMU
-  // emulation: red pointers stay red). fmt2jpg on the other hand expects B, G, R (encode_debug_image_).
+  // emulation: red pointers stay red).
   return true;
 }
 
@@ -1444,33 +1418,22 @@ bool AiOnTheEdge::run_pipeline_() {
   lap(this->times_.decode);
   vTaskDelay(1);
 
-  const int w = this->image_.width(), h = this->image_.height();
-  if (!this->tmp_.allocate(w, h)) {
-    this->error_ = "out of memory for the work image";
-    return false;
-  }
-
-  if (this->rotation_ != 0 || this->flip_) {
-    this->set_status_("rotating image");
-    rotate_image(this->image_, this->tmp_, this->rotation_, w / 2.0f, h / 2.0f, this->antialiasing_, this->flip_);
-    vTaskDelay(1);
-  }
+  // The picture is not rotated as a whole: the geometry maps every pixel of the processed picture to
+  // the camera picture, and only the marker search ranges and the ROIs are computed (render_region)
+  this->geometry_.set(this->image_.width(), this->image_.height(), this->rotation_, this->flip_, this->antialiasing_);
   lap(this->times_.rotate);
 
   this->alignment_ = AlignmentResult();
   if (this->align_algo_ != AlignmentAlgorithm::OFF && this->markers_[0].image.valid() &&
       this->markers_[1].image.valid()) {
     this->set_status_("aligning image");
-    this->alignment_ = align_image(this->image_, this->tmp_, this->markers_[0], this->markers_[1], this->search_x_,
-                                   this->search_y_, this->align_algo_, this->antialiasing_);
+    this->alignment_ = align_markers(this->image_, this->geometry_, this->markers_[0], this->markers_[1],
+                                     this->search_x_, this->search_y_, this->align_algo_, this->patch_);
     ESP_LOGD(TAG, "Alignment: dx %d, dy %d, angle %.2f", this->alignment_.dx, this->alignment_.dy,
              this->alignment_.angle);
     vTaskDelay(1);
   }
   lap(this->times_.align);
-
-  // The picture for the web interface is encoded after the result (processing_task_)
-  this->encode_pending_ = true;
 
   this->set_status_("reading digits");
   if (!this->run_model_(this->digit_model_.get(), true))
@@ -1506,7 +1469,10 @@ bool AiOnTheEdge::run_model_(CnnModel *model, bool digits) {
         this->error_ = "out of memory for the ROI";
         return false;
       }
-      if (!cut_and_resize(this->image_, roi->x, roi->y, roi->width, roi->height, roi->image)) {
+      // the ROI of the processed picture (outside of it: white, as cut_and_resize does), then resized
+      if (!render_region(this->image_, this->geometry_, true, roi->x, roi->y, roi->width, roi->height, this->patch_,
+                         255) ||
+          !cut_and_resize(this->patch_, 0, 0, roi->width, roi->height, roi->image)) {
         model->unload();
         this->error_ = "out of memory for resizing a ROI";
         return false;
@@ -1517,31 +1483,6 @@ bool AiOnTheEdge::run_model_(CnnModel *model, bool digits) {
   }
   model->unload();
   return true;
-}
-
-void AiOnTheEdge::encode_debug_image_() {
-  // fmt2jpg expects BGR order: convert into the work buffer
-  if (!this->tmp_.allocate(this->image_.width(), this->image_.height()))
-    return;
-  const uint8_t *src = this->image_.data();
-  uint8_t *dst = this->tmp_.data();
-  for (size_t i = 0; i < this->image_.size(); i += 3) {
-    dst[i] = src[i + 2];
-    dst[i + 1] = src[i + 1];
-    dst[i + 2] = src[i];
-  }
-  uint8_t *out = nullptr;
-  size_t out_len = 0;
-  if (!fmt2jpg(dst, this->tmp_.size(), this->tmp_.width(), this->tmp_.height(), PIXFORMAT_RGB888,
-               this->jpeg_quality_, &out, &out_len)) {
-    ESP_LOGW(TAG, "Encoding the aligned image failed");
-    return;
-  }
-  std::shared_ptr<uint8_t> jpeg(out, [](uint8_t *p) { free(p); });
-  Lock lock(this->data_mutex_);
-  this->aligned_jpeg_.data = std::move(jpeg);  // a request still sending the old one keeps it alive
-  this->aligned_jpeg_.len = out_len;
-  this->aligned_jpeg_.capacity = out_len;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1561,8 +1502,8 @@ void AiOnTheEdge::update_status_json_() {
   doc["image_seq"] = this->image_seq_.load();
   // error_ is owned by the processing task while a picture is processed
   doc["error"] = this->state_.load() == FlowState::PROCESSING ? std::string() : this->error_;
-  doc["image_width"] = this->image_.width();
-  doc["image_height"] = this->image_.height();
+  doc["image_width"] = this->geometry_.width;  // of the processed picture (swapped with flip)
+  doc["image_height"] = this->geometry_.height;
   JsonObject align = doc["alignment"].to<JsonObject>();
   align["dx"] = this->alignment_.dx;
   align["dy"] = this->alignment_.dy;
@@ -1591,7 +1532,6 @@ void AiOnTheEdge::update_status_json_() {
   times["decode"] = this->times_.decode;
   times["rotate"] = this->times_.rotate;
   times["align"] = this->times_.align;
-  times["encode"] = this->times_.encode;
   times["digits"] = this->times_.digits;
   times["analogs"] = this->times_.analogs;
   this->resources_json_(doc["heap"].to<JsonObject>());
@@ -1636,6 +1576,7 @@ void AiOnTheEdge::update_status_json_() {
   }
 #endif
 
+  doc["models_storage"] = this->store_.medium_name();  // set once in setup()
   JsonObject models = doc["models"].to<JsonObject>();
   auto add_model = [&](const char *key, CnnModel *m) {
     if (m == nullptr)
@@ -1702,7 +1643,7 @@ void AiOnTheEdge::select_model_(int slot) {
     else
       model = std::make_unique<CnnModel>(data, size, ModelType::AUTO, slot == 0 ? 0.5f : 0.0f);
     this->active_source_[slot] = 2;
-    this->active_name_[slot] = hdr.name;
+    this->active_name_[slot] = model_name(hdr);
   } else if (builtin.data != nullptr) {
     if (model && model->data() != builtin.data)
       model->set_data(builtin.data, builtin.size, builtin.type);
@@ -1830,6 +1771,8 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
     if (this->store_.medium() == ModelMedium::NONE && this->model_storage_ != ModelStorage::NONE)
       models["error"] = this->store_.error();
     models["busy"] = this->state_.load() != FlowState::IDLE;
+    models["total"] = this->store_.total();  // flash: shared by both models
+    models["compression"] = "deflate-raw";   // the page may upload compressed models (header version 2)
     for (int slot = 0; slot < 2; slot++) {
       JsonObject o = models[slot == 0 ? "digit" : "analog"].to<JsonObject>();
       o["capacity"] = this->store_.capacity(slot);
@@ -1843,8 +1786,9 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
       size_t size;
       if (this->store_.get(slot, nullptr, &size, &hdr)) {
         JsonObject u = o["uploaded"].to<JsonObject>();
-        u["name"] = hdr.name;
-        u["size"] = hdr.size;
+        u["name"] = model_name(hdr);
+        u["size"] = size;          // the model itself
+        u["stored"] = hdr.size;    // in the storage (compressed)
         u["crc32"] = hdr.crc32;
         u["type"] = model_type_to_string((ModelType) hdr.type);
         u["input_width"] = hdr.input_width;
@@ -1940,13 +1884,13 @@ void AiOnTheEdge::handleBody(AsyncWebServerRequest *request, uint8_t *data, size
   this->body_.insert(this->body_.end(), data, data + len);
 }
 
-void AiOnTheEdge::send_jpeg_(AsyncWebServerRequest *request, bool raw) {
+void AiOnTheEdge::send_jpeg_(AsyncWebServerRequest *request) {
   // Sending takes as long as the client needs: hold a reference, not the lock
   std::shared_ptr<uint8_t> data;
   size_t len;
   {
     Lock lock(this->data_mutex_);
-    const SharedJpeg &j = raw ? this->raw_jpeg_ : this->aligned_jpeg_;
+    const SharedJpeg &j = this->raw_jpeg_;
     data = j.data;
     len = j.len;
   }
@@ -1997,10 +1941,8 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
       auto *response = request->beginResponse(200, "text/plain; charset=utf-8", (const uint8_t *) text.data(), text.size());
       response->addHeader("Cache-Control", "no-store");
       request->send(response);
-    } else if (strcmp(route, "/image.jpg") == 0) {
-      this->send_jpeg_(request, false);
     } else if (strcmp(route, "/raw.jpg") == 0) {
-      this->send_jpeg_(request, true);
+      this->send_jpeg_(request);
     } else if (strcmp(route, "/live.jpg") == 0) {
       // every request keeps the live view running for 10 s
       this->live_until_ = millis() + 10000;

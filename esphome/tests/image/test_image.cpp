@@ -139,6 +139,81 @@ int main(int argc, char **argv) {
   int w = 0, h = 0;
   CHECK(jpeg_dimensions(jpg.data(), jpg.size(), &w, &h) && w == 640 && h == 480, "jpeg size %dx%d", w, h);
 
+  // The mapping (render_region / align_markers) gives the same ROI pixels as rotating and aligning
+  // the whole picture, for every geometry, with and without alignment, also at the picture borders
+  struct Case {
+    float angle;
+    bool flip, aa;
+    AlignmentAlgorithm algo;
+    int search;
+  };
+  const Case cases[] = {{0, false, false, AlignmentAlgorithm::OFF, 20},
+                        {1.7f, false, true, AlignmentAlgorithm::OFF, 20},
+                        {-3.2f, false, false, AlignmentAlgorithm::DEFAULT, 20},
+                        {0, false, true, AlignmentAlgorithm::DEFAULT, 20},
+                        {2.5f, false, true, AlignmentAlgorithm::HIGH_ACCURACY, 30},
+                        {90, true, false, AlignmentAlgorithm::OFF, 20},
+                        {91.5f, true, true, AlignmentAlgorithm::DEFAULT, 20},
+                        {0.8f, false, true, AlignmentAlgorithm::FAST, 20},
+                        {0.8f, false, true, AlignmentAlgorithm::DEFAULT, 0},
+                        {180, false, true, AlignmentAlgorithm::DEFAULT, 400}};
+  const int rois[][4] = {{343, 126, 30, 54}, {432, 230, 92, 92}, {-10, -8, 40, 60}, {600, 440, 80, 70}, {0, 0, 640, 480}};
+  for (const Case &cs : cases) {
+    for (int round = 0; round < (cs.algo == AlignmentAlgorithm::FAST ? 2 : 1); round++) {
+      ReferenceMarker a0, a1, b0, b1;
+      for (ReferenceMarker *m : {&a0, &b0}) {
+        m->image.copy_from(m0.image);
+        m->target_x = 119, m->target_y = 273;
+      }
+      for (ReferenceMarker *m : {&a1, &b1}) {
+        m->image.copy_from(m1.image);
+        m->target_x = 456, m->target_y = 138;
+      }
+      // fast algorithm: second round with the state of the first
+      for (int r = 0; r < round; r++) {
+        RgbImage full;
+        full.copy_from(moved);
+        rotate_image(full, tmp, cs.angle, full.width() / 2.0f, full.height() / 2.0f, cs.aa, cs.flip);
+        align_image(full, tmp, a0, a1, cs.search, cs.search, cs.algo, cs.aa);
+        Geometry g0;
+        RgbImage patch;
+        g0.set(moved.width(), moved.height(), cs.angle, cs.flip, cs.aa);
+        align_markers(moved, g0, b0, b1, cs.search, cs.search, cs.algo, patch);
+      }
+      // old: the whole picture
+      RgbImage full;
+      full.copy_from(moved);
+      rotate_image(full, tmp, cs.angle, full.width() / 2.0f, full.height() / 2.0f, cs.aa, cs.flip);
+      AlignmentResult ra;
+      if (cs.algo != AlignmentAlgorithm::OFF)
+        ra = align_image(full, tmp, a0, a1, cs.search, cs.search, cs.algo, cs.aa);
+      // new: the mapping
+      Geometry g;
+      RgbImage patch;
+      g.set(moved.width(), moved.height(), cs.angle, cs.flip, cs.aa);
+      AlignmentResult rb;
+      if (cs.algo != AlignmentAlgorithm::OFF)
+        rb = align_markers(moved, g, b0, b1, cs.search, cs.search, cs.algo, patch);
+      CHECK(g.width == full.width() && g.height == full.height(), "angle %.1f: size %dx%d vs %dx%d", cs.angle, g.width,
+            g.height, full.width(), full.height());
+      CHECK(ra.dx == rb.dx && ra.dy == rb.dy && ra.angle == rb.angle && ra.fast_hit == rb.fast_hit &&
+                a0.fast_x == b0.fast_x && a1.fast_y == b1.fast_y && a0.fast_sad == b0.fast_sad,
+            "angle %.1f round %d: alignment %d,%d,%.3f,%d vs %d,%d,%.3f,%d", cs.angle, round, ra.dx, ra.dy, ra.angle,
+            ra.fast_hit, rb.dx, rb.dy, rb.angle, rb.fast_hit);
+      for (const auto &r : rois) {
+        RgbImage old_roi, new_roi, region;
+        old_roi.allocate(20, 32);
+        new_roi.allocate(20, 32);
+        cut_and_resize(full, r[0], r[1], r[2], r[3], old_roi);
+        render_region(moved, g, true, r[0], r[1], r[2], r[3], region, 255);
+        cut_and_resize(region, 0, 0, r[2], r[3], new_roi);
+        CHECK(memcmp(old_roi.data(), new_roi.data(), old_roi.size()) == 0,
+              "angle %.1f flip %d aa %d algo %d round %d: ROI %d,%d differs", cs.angle, cs.flip, cs.aa, (int) cs.algo,
+              round, r[0], r[1]);
+      }
+    }
+  }
+
   printf("%s\n", failures ? "FAILED" : "all image tests passed");
   return failures ? 1 : 0;
 }

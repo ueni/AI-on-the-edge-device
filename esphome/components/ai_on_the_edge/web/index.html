@@ -191,8 +191,16 @@ body.has-savebar main { padding-bottom:80px; }
 hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
 .progress { height:6px; border-radius:3px; background:var(--surface2); overflow:hidden; }
 .progress > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
+.space { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:center; }
+.space .bar { display:flex; height:12px; border-radius:6px; background:var(--surface2); overflow:hidden; }
+.space .bar > div { height:100%; min-width:2px; }
+.space .bar > .dig { background:var(--accent); } .space .bar > .ana { background:var(--ok); }
+.space .legend { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:4px 14px; }
+.space .dot { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; vertical-align:baseline; }
 .msg { font-size:13.5px; padding:8px 10px; border-radius:8px; background:var(--surface2); }
 .msg.err { background:var(--err-soft); color:var(--err); }
+.banner { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:12px; }
+.banner .spacer { flex:1; }
 .msg.warn { background:var(--warn-soft); color:var(--warn); }
 .kv .bad, .kv dd.bad { color:var(--err); font-weight:600; }
 .device input.key { width:100%; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:13px; }
@@ -225,6 +233,7 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
 </header>
 
 <main>
+  <div class="msg warn banner" id="modelBanner" hidden></div>
   <!-- ======================= Overview ======================= -->
   <section id="page-overview" class="overview">
     <div class="meters"><div class="meters" id="meterCards"></div><div class="card" id="diag" hidden></div></div>
@@ -390,7 +399,7 @@ async function loadFromDevice() {
   S.status = await (await api("/status")).json();
   const names = S.status.numbers.map((n) => n.name);
   S.cfg = normalize(await (await api("/config")).json(), names);
-  S.savedCfg = structuredClone(S.cfg);
+  S.savedCfg = structuredClone(S.cfg); S.aligned = null;
   S.markers = [null, null]; S.markersMissing = false;
   for (let i = 0; i < 2; i++) {
     const m = S.status.markers[i]; if (!m) continue;
@@ -420,7 +429,7 @@ async function save() {
     }
     await api("/config", { json: S.cfg });
     await api("/trigger", { json: {} });
-    S.savedCfg = structuredClone(S.cfg); S.history = []; S.markersStale = false; setDirty(false);
+    S.savedCfg = structuredClone(S.cfg); S.aligned = null; S.history = []; S.markersStale = false; setDirty(false);
     renderReference(); renderAll();
     toast("Saved. Reading the meter with the new settings…");
     poll();
@@ -437,11 +446,27 @@ async function save() {
  *    the rotation differs from the saved one, the rotated camera picture as a preview. */
 const geometryChanged = () => !!S.savedCfg && ["rotation", "flip", "antialiasing"].some((k) => S.cfg[k] !== S.savedCfg[k]);
 const rotationOnly = () => ["picture", "markers", "camera"].includes(S.step);
+/** The aligned picture of the last reading. The firmware keeps the camera picture as taken and maps
+ *  the boxes through rotation and alignment; drawn here the same way: rotation and flip of the saved
+ *  configuration, then the shift and the rotation around the first marker from the status. */
+function alignedPicture() {
+  if (S.aligned || !S.raw || !S.savedCfg || !S.status) return S.aligned;
+  const im = S.raw, cfg = S.savedCfg, al = S.status.alignment || {}, m0 = (S.status.markers || [])[0];
+  const W = im.naturalWidth, H = im.naturalHeight, angle = al.angle || 0, c = document.createElement("canvas");
+  c.width = cfg.flip ? H : W; c.height = cfg.flip ? W : H;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingEnabled = cfg.antialiasing || cfg.rotation % 90 !== 0 || angle !== 0;
+  if (angle && m0) { ctx.translate(m0.x, m0.y); ctx.rotate(angle * Math.PI / 180); ctx.translate(-m0.x, -m0.y); }
+  ctx.translate(al.dx || 0, al.dy || 0);
+  ctx.translate(c.width / 2, c.height / 2); ctx.rotate(cfg.rotation * Math.PI / 180); ctx.drawImage(im, -W / 2, -H / 2);
+  return (S.aligned = c);
+}
 function renderReference() {
-  const preview = geometryChanged() || !S.aligned || rotationOnly(), c = S.ref, im = preview ? S.raw : S.aligned;
+  const preview = geometryChanged() || !alignedPicture() || rotationOnly(), c = S.ref, im = preview ? S.raw : S.aligned;
   S.refIsPreview = preview; S.refRotOnly = rotationOnly();
   if (!im || !S.cfg) { S.refData = null; return; }
-  const W = im.naturalWidth, H = im.naturalHeight, flip = preview && S.cfg.flip;
+  const W = im.naturalWidth || im.width, H = im.naturalHeight || im.height, flip = preview && S.cfg.flip;
   c.width = flip ? H : W; c.height = flip ? W : H;
   const ctx = c.getContext("2d", { willReadFrequently: true });
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, c.width, c.height);
@@ -560,7 +585,7 @@ function drawMarkers(ctx, s, handles) {
 }
 
 function drawOverview() {
-  const c = $("ovCanvas"), im = S.ovView === "live" ? LIVE.img : S.ovView === "raw" ? S.raw : S.aligned;
+  const c = $("ovCanvas"), im = S.ovView === "live" ? LIVE.img : S.ovView === "raw" ? S.raw : alignedPicture();
   $("ovEmpty").textContent = S.ovView === "live" ? "Starting the live picture…" : "No picture yet. Press Read now.";
   $("ovEmpty").hidden = !!im;
   if (!im) return;
@@ -719,7 +744,7 @@ function renderOverview() {
   });
 }
 const STAGES = [["wait", "picture", "#94a3b8"], ["decode", "decode", "#60a5fa"], ["rotate", "rotate", "#a78bfa"], ["align", "align", "#f59e0b"],
-  ["encode", "encode", "#64748b"], ["digits", "digits", "#2563eb"], ["analogs", "dials", "#16a34a"]];
+  ["digits", "digits", "#2563eb"], ["analogs", "dials", "#16a34a"]];
 function renderDiag() {
   const box = $("diag"), st = S.status;
   box.hidden = !S.expert || !st;
@@ -1296,8 +1321,7 @@ addEventListener("pagehide", () => { if (LIVE.on) navigator.sendBeacon(PREFIX + 
 // ---------------------------------------------------------------- polling
 async function loadImages() {
   const t = Date.now();
-  const [raw, aligned] = await Promise.all([loadImg(`${PREFIX}/raw.jpg?t=${t}`), loadImg(`${PREFIX}/image.jpg?t=${t}`)]);
-  S.raw = raw; S.aligned = aligned;
+  S.raw = await loadImg(`${PREFIX}/raw.jpg?t=${t}`); S.aligned = null;
   renderReference(); renderAll();
 }
 // Configuration not (completely) loaded, e.g. page opened while the device was starting: load it
@@ -1313,6 +1337,7 @@ async function poll() {
   try {
     S.status = await (await api("/status")).json();
     if (!S.cfg || S.markersMissing) reloadConfig();
+    renderModelBanner();
     const tc = S.status.heap && S.status.heap.temp_c;
     $("mcuTemp").hidden = tc == null; if (tc != null) $("mcuTemp").textContent = `${Math.round(tc)} °C`;
     const p = $("pill"), busy = S.status.busy;
@@ -1376,15 +1401,24 @@ function inspectModel(buf) {
 }
 const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
 function crc32(bytes) { let c = 0xffffffff; for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
-// 64 byte header (ModelHeader of model_store.h) + model
-function modelUpload(buf, info, name) {
-  const out = new Uint8Array(64 + buf.byteLength), v = new DataView(out.buffer), model = new Uint8Array(buf);
+// Raw deflate with the browser (the firmware inflates it with the decoder in the ROM); null without
+// CompressionStream (old browsers): then the model is stored uncompressed
+async function deflateRaw(buf) {
+  if (typeof CompressionStream !== "function") return null;
+  try { return new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()); }
+  catch { return null; }
+}
+// 64 byte header (ModelHeader of model_store.h, version 2) + stored model (packed: compressed or null)
+function modelUpload(buf, info, name, packed) {
+  const model = new Uint8Array(buf), data = packed || model;
+  const out = new Uint8Array(64 + data.byteLength), v = new DataView(out.buffer);
   out.set([65, 73, 77, 68]);                       // "AIMD"
-  v.setUint16(4, 1, true); out[6] = info.slot; out[7] = info.type;
-  v.setUint32(8, buf.byteLength, true); v.setUint32(12, crc32(model), true);
+  v.setUint16(4, 2, true); out[6] = info.slot; out[7] = info.type;
+  v.setUint32(8, data.byteLength, true); v.setUint32(12, crc32(data), true);
   [info.width, info.height, info.channels, info.outputs].forEach((x, i) => v.setUint16(16 + 2 * i, x, true));
-  out.set(new TextEncoder().encode(name).slice(0, 39), 24);
-  out.set(model, 64);
+  out.set(new TextEncoder().encode(name).slice(0, 31), 24);
+  if (packed) { v.setUint32(56, model.byteLength, true); v.setUint32(60, crc32(model), true); }
+  out.set(data, 64);
   return out;
 }
 const MODEL_SOURCE = "https://raw.githubusercontent.com/jomjol/AI-on-the-edge-device/main/sd-card/config/";
@@ -1416,10 +1450,11 @@ async function chooseModel(slot, value) {
   D.pick[slot] = null; renderDevice();
   if (!value) return;
   const load = async (name, buf) => {
-    try { const info = inspectModel(buf);
+    try { const info = inspectModel(buf), packed = await deflateRaw(buf), stored = packed ? packed.byteLength : buf.byteLength;
+      const cap = D.info.models[SLOT_KEY[slot]].capacity;
       const err = info.slot !== slot ? `This is a ${info.slot ? "dial" : "digit"} model` :
-        buf.byteLength > D.info.models[SLOT_KEY[slot]].capacity ? `Too large: ${kb(buf.byteLength)}, at most ${kb(D.info.models[SLOT_KEY[slot]].capacity)} fit` : "";
-      D.pick[slot] = { name, buf, info, err };
+        stored > cap ? `Too large: ${kb(stored)}${packed ? " compressed" : ""}, at most ${kb(cap)} fit next to the ${slot ? "digit" : "dial"} model` : "";
+      D.pick[slot] = { name, buf, info, err, packed };
     } catch (e) { D.pick[slot] = { name, err: `${name}: ${e.message}` }; }
     renderDevice();
   };
@@ -1432,7 +1467,7 @@ async function chooseModel(slot, value) {
   } catch (e) { D.pick[slot] = { name: value, err: `Download failed (${e.message}). Download the file and choose it with "File on this computer".` }; renderDevice(); }
 }
 function uploadModel(slot) {
-  const p = D.pick[slot], body = modelUpload(p.buf, p.info, p.name);
+  const p = D.pick[slot], body = modelUpload(p.buf, p.info, p.name, p.packed);
   D.busy = true; p.progress = 0; renderDevice();
   const x = new XMLHttpRequest();
   x.open("POST", `${PREFIX}/model/${SLOT_KEY[slot]}`);
@@ -1455,6 +1490,57 @@ async function resetModel(slot) {
   catch (e) { toast(e.message, true); }
   setTimeout(loadDevice, 800);
 }
+// No valid model on the device (empty partition, damaged model, a firmware that cannot read the
+// stored ones): offer to install the recommended models of the catalog. The browser downloads them
+// from GitHub, checks and compresses them and uploads them as in Device > Models.
+const DEFAULT_MODELS = [0, 1].map((slot) => MODEL_CATALOG.find((c) => c[1] === slot)[0]);
+const MB = { busy: false, later: false, text: "" };
+function missingModels() {
+  const st = S.status, cfg = S.savedCfg;
+  if (!st || !st.models || !cfg || st.models_storage === "none") return [];
+  const uses = (k) => (cfg.numbers || []).some((n) => (n[k] || []).length);
+  return [0, 1].filter((slot) => !st.models[SLOT_KEY[slot]] && uses(slot ? "analogs" : "digits"));
+}
+function renderModelBanner() {
+  const b = $("modelBanner"), miss = missingModels();
+  b.hidden = MB.later || (!miss.length && !MB.busy && !MB.text);
+  if (b.hidden) return;
+  b.replaceChildren(
+    h("span", {}, MB.text || `No valid ${miss.map((s) => (s ? "dial" : "digit")).join(" and ")} model on the device: the meter cannot be read. Install the default model${miss.length > 1 ? "s" : ""} (${miss.map((s) => DEFAULT_MODELS[s].replace(".tflite", "")).join(", ")})?`),
+    h("span", { class: "spacer" }),
+    !MB.text && h("button", { class: "btn primary small", disabled: MB.busy, onclick: () => installDefaultModels(miss) }, MB.busy ? "Installing…" : "Install default models"),
+    !MB.busy && h("button", { class: "btn small ghost", onclick: () => { MB.later = true; MB.text = ""; renderModelBanner(); } }, MB.text ? "Close" : "Later"));
+}
+async function installDefaultModels(slots) {
+  MB.busy = true; MB.text = ""; renderModelBanner();
+  try {
+    for (const slot of slots) {
+      const file = DEFAULT_MODELS[slot];
+      let buf;
+      try {
+        const r = await fetch(MODEL_SOURCE + file);
+        if (!r.ok) throw new Error(r.status + " " + r.statusText);
+        buf = await r.arrayBuffer();
+      } catch (e) {
+        throw new Error(`Download of ${file} failed (${e.message}; no internet in access point mode?). Download it on a computer and load it in Device › Models.`);
+      }
+      const info = inspectModel(buf), body = modelUpload(buf, info, file, await deflateRaw(buf));
+      // a reading in progress refuses the upload: wait for it
+      for (let tries = 0; ; tries++) {
+        const r = await fetch(`${PREFIX}/model/${SLOT_KEY[slot]}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+        if (r.ok) break;
+        const msg = await r.text();
+        if (!/reading is in progress/.test(msg) || tries > 20) throw new Error(`Upload of ${file} failed: ${msg || r.statusText}`);
+        await new Promise((res) => setTimeout(res, 1500));
+      }
+      await new Promise((res) => setTimeout(res, 1500));   // the device takes it into use
+    }
+    toast("Default models installed. Reading the meter…");
+    api("/trigger", { json: {} }).catch(() => {});
+  } catch (e) { MB.text = e.message; }
+  MB.busy = false; renderModelBanner();
+  setTimeout(poll, 500);
+}
 function modelSlot(slot) {
   const m = D.info.models, o = m[SLOT_KEY[slot]], p = D.pick[slot], up = o.uploaded, bi = o.builtin;
   const inUse = o.active === "uploaded" ? up && up.name : o.active === "built-in" ? bi && bi.name : null;
@@ -1462,9 +1548,9 @@ function modelSlot(slot) {
     h("div", { class: "card-head" }, h("h2", {}, SLOT_NAME[slot]), h("span", { class: "badge" + (o.active === "uploaded" ? " ok" : "") }, o.active === "none" ? "none" : o.active)),
     h("div", { class: "kv" },
       h("span", {}, "In use"), h("span", {}, inUse || "—"),
-      up && [h("span", {}, "Uploaded"), h("span", {}, `${up.type}, ${up.input_width}×${up.input_height}, ${kb(up.size)}`)],
+      up && [h("span", {}, "Uploaded"), h("span", {}, `${up.type}, ${up.input_width}×${up.input_height}, ${kb(up.size)}` + (up.stored && up.stored < up.size ? ` (${kb(up.stored)} compressed)` : ""))],
       bi && [h("span", {}, "Built in"), h("span", {}, `${bi.name}, ${kb(bi.size)}`)],
-      m.storage !== "none" && [h("span", {}, "Space"), h("span", {}, `up to ${kb(o.capacity)}`)]),
+      m.storage !== "none" && [h("span", {}, "Space"), h("span", {}, `up to ${kb(o.capacity)} compressed` + (m.total ? ` (next to the ${slot ? "digit" : "dial"} model)` : ""))]),
     o.active === "none" && h("div", { class: "msg warn" }, `No ${slot ? "dial" : "digit"} model on the device. Choose one below – recommended: `,
       h("b", {}, MODEL_CATALOG.find((c) => c[1] === slot)[0].replace(".tflite", "")), " – and upload it."),
     m.storage !== "none" && field(o.active === "none" ? "Load" : "Replace with", "Checked here before the upload", h("select", { disabled: D.busy, onchange: (e) => chooseModel(slot, e.target.value) },
@@ -1474,7 +1560,7 @@ function modelSlot(slot) {
       h("option", { value: "@file" }, "File on this computer…"))),
     p && p.loading && h("div", { class: "msg" }, `Downloading ${p.name}…`),
     p && p.err && h("div", { class: "msg err" }, p.err),
-    p && p.info && !p.err && h("div", { class: "msg" }, h("b", {}, p.name), ` – ${p.info.typeName}, input ${p.info.width}×${p.info.height}, ${p.info.outputs} outputs, ${kb(p.buf.byteLength)}`,
+    p && p.info && !p.err && h("div", { class: "msg" }, h("b", {}, p.name), ` – ${p.info.typeName}, input ${p.info.width}×${p.info.height}, ${p.info.outputs} outputs, ${kb(p.buf.byteLength)}` + (p.packed ? `, ${kb(p.packed.byteLength)} compressed` : ""),
       S.expert && h("div", { class: "vals" }, "Operators: " + p.info.ops.join(", ") + " · CRC-32 " + crc32(new Uint8Array(p.buf)).toString(16).padStart(8, "0"))),
     p && p.progress !== undefined && h("div", { class: "progress", id: "mp" + slot }, h("div", { style: `width:${(p.progress * 100).toFixed(0)}%` })),
     ((p && p.info && !p.err) || up) && h("div", { class: "row" },
@@ -1483,11 +1569,31 @@ function modelSlot(slot) {
       up && h("button", { class: "btn small" + (D.confirmReset === slot ? " primary" : ""), disabled: D.busy, onclick: () => resetModel(slot) },
         D.confirmReset === slot ? "Click again to confirm" : bi ? "Use built-in model" : "Remove model")));
 }
+// Partition use: stored (compressed) size and the size of the models themselves, of the total
+function spaceBar(m) {
+  if (!m.total) return null;
+  const T = m.total, sz = (k, f) => (m[k].uploaded ? m[k].uploaded[f] || m[k].uploaded.size : 0);
+  const pct = (n) => (Math.min(n, T) / T * 100).toFixed(2) + "%";
+  const bar = (dig, ana) => h("div", { class: "bar" },
+    dig > 0 && h("div", { class: "dig", style: `width:${pct(dig)}`, title: `digit model ${kb(dig)}` }),
+    ana > 0 && h("div", { class: "ana", style: `width:${pct(ana)}`, title: `dial model ${kb(ana)}` }));
+  const sd = sz("digit", "stored"), sa = sz("analog", "stored"), rd = sz("digit", "size"), ra = sz("analog", "size");
+  const used = sd + sa, raw = rd + ra;
+  return h("div", { class: "space small" },
+    h("span", { class: "muted" }, "Stored"), bar(sd, sa),
+    h("span", { class: "muted" }, "Uncompressed"), bar(rd, ra),
+    h("div", { class: "legend muted" },
+      h("span", {}, h("span", { class: "dot", style: "background:var(--accent)" }), `Digits ${kb(sd)}` + (rd > sd ? ` (${kb(rd)})` : "")),
+      h("span", {}, h("span", { class: "dot", style: "background:var(--ok)" }), `Dials ${kb(sa)}` + (ra > sa ? ` (${kb(ra)})` : "")),
+      h("span", {}, `${kb(Math.max(0, T - used))} free of ${kb(T)}`),
+      raw > used && h("span", {}, `compression saves ${kb(raw - used)}`)));
+}
 function renderModels() {
   const m = D.info.models;
   return [h("div", { class: "card-head" }, h("h2", {}, "Models"), h("span", { class: "spacer" }),
       h("span", { class: "muted small" }, { flash: "stored in flash", sd_card: "stored on the SD card", none: "" }[m.storage])),
     m.storage === "none" && h("div", { class: "msg warn" }, "Model upload is not available" + (m.error ? `: ${m.error}.` : ".") + " See the README (partition table / model_storage)."),
+    spaceBar(m),
     modelSlot(0), h("hr", { class: "sep" }), modelSlot(1)];
 }
 

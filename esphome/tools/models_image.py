@@ -3,10 +3,11 @@
 
 The models are not built into the firmware (it would not fit with -O2 any more); they live in
 the "models" partition, where the web interface also stores uploaded ones. This writes that
-partition in the layout of model_store.cpp: the digit slot at 0, the analog slot in the last
-192 kB, each with a 64-byte header (header sector of 4 kB) followed by the model.
+partition in the layout of model_store.cpp: the digit model at the start, the analog model at the
+end, each a 64-byte header (header sector of 4 kB) followed by the model, compressed with raw
+deflate (header version 2; --no-compress: uncompressed).
 
-    tools/models_image.py OUT.bin DIGIT.tflite ANALOG.tflite [--size 0x80000]
+    tools/models_image.py OUT.bin DIGIT.tflite ANALOG.tflite [--size 0x80000] [--no-compress]
 
 Flash it at the offset of the partition (partitions-4mb-models.csv: 0x380000), or merge it into
 the factory image:  esptool merge-bin -o full.bin 0x0 firmware.factory.bin 0x380000 OUT.bin
@@ -19,9 +20,8 @@ import zlib
 from pathlib import Path
 
 SECTOR = 0x1000
-ANALOG_SLOT_SIZE = 0x30000
 MAGIC = b"AIMD"
-VERSION = 1
+VERSION = 2
 # as ModelType in the firmware / MODEL_TYPES in the web page
 TYPES = {2: 1, 10: 4, 11: 3}
 
@@ -71,15 +71,28 @@ def inspect(data: bytes):
     return width, height, channels, outputs, mtype
 
 
-def header(slot: int, name: str, data: bytes) -> bytes:
+def deflate_raw(data: bytes) -> bytes:
+    """Raw deflate stream, as CompressionStream("deflate-raw") of the web page."""
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return c.compress(data) + c.flush()
+
+
+def stored(slot: int, name: str, data: bytes, compress: bool) -> bytes:
+    """Header + stored model (ModelHeader of model_store.h, version 2)."""
     width, height, channels, outputs, mtype = inspect(data)
     if (mtype <= 2) != (slot == 1):
         raise ValueError(f"{name}: wrong slot (a {'dial' if mtype <= 2 else 'digit'} model)")
-    hdr = MAGIC + struct.pack("<HBBII4H", VERSION, slot, mtype, len(data), zlib.crc32(data) & 0xFFFFFFFF,
+    body = deflate_raw(data) if compress else data
+    hdr = MAGIC + struct.pack("<HBBII4H", VERSION, slot, mtype, len(body), zlib.crc32(body) & 0xFFFFFFFF,
                               width, height, channels, outputs)
-    hdr += name.encode()[:39].ljust(40, b"\0")
+    hdr += name.encode()[:31].ljust(32, b"\0")
+    hdr += struct.pack("<II", len(data) if compress else 0, (zlib.crc32(data) & 0xFFFFFFFF) if compress else 0)
     assert len(hdr) == 64
-    return hdr
+    return hdr + body
+
+
+def sector_up(n: int) -> int:
+    return (n + SECTOR - 1) & ~(SECTOR - 1)
 
 
 def main():
@@ -88,19 +101,24 @@ def main():
     ap.add_argument("digit")
     ap.add_argument("analog")
     ap.add_argument("--size", default="0x80000", help="partition size (default 0x80000)")
+    ap.add_argument("--no-compress", action="store_true", help="store the models uncompressed")
     a = ap.parse_args()
     total = int(a.size, 0) & ~(SECTOR - 1)
-    analog_size = min(ANALOG_SLOT_SIZE, (total // 2) & ~(SECTOR - 1))
-    slots = [(0, total - analog_size), (total - analog_size, analog_size)]
     image = bytearray(b"\xff" * total)  # erased flash
+    entries = []
     for slot, path in enumerate((a.digit, a.analog)):
         data = Path(path).read_bytes()
-        offset, size = slots[slot]
-        if SECTOR + len(data) > size:
-            sys.exit(f"{path}: {len(data)} bytes, the slot holds {size - SECTOR}")
-        image[offset:offset + 64] = header(slot, Path(path).name, data)
-        image[offset + SECTOR:offset + SECTOR + len(data)] = data
-        print(f"slot {slot}: {Path(path).name} ({len(data)} bytes)")
+        entry = stored(slot, Path(path).name, data, not a.no_compress)
+        entries.append(entry)
+        print(f"slot {slot}: {Path(path).name} ({len(data)} bytes, stored {len(entry) - 64})")
+    digit_area = sector_up(SECTOR + len(entries[0]) - 64)
+    analog_at = total - sector_up(SECTOR + len(entries[1]) - 64)
+    if analog_at < digit_area:
+        sys.exit(f"the models need {digit_area + total - analog_at} bytes, the partition has {total}")
+    for offset, entry in ((0, entries[0]), (analog_at, entries[1])):
+        image[offset:offset + 64] = entry[:64]
+        image[offset + SECTOR:offset + SECTOR + len(entry) - 64] = entry[64:]
+    print(f"free: {analog_at - digit_area} bytes")
     Path(a.out).write_bytes(image)
 
 
