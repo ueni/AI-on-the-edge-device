@@ -102,19 +102,24 @@ jobs:
             ~/.cache/esphome
           key: esphome-${{ steps.version.outputs.esphome }}-${{ runner.os }}
 
-      # The Build workflow already checks every commit of the ESPHome branch (tests, REUSE,
-      # emulation). The release waits for its result (step "Checks of this commit") instead of
-      # repeating them; only a commit without a Build run is tested here.
-      - name: Build run of this commit
+      # The Build and Tests workflows already check every commit of the ESPHome branch (firmware,
+      # emulation, host tests, REUSE). The release waits for their results (step "Checks of this
+      # commit") instead of repeating them; a commit without those runs (e.g. only documentation
+      # changed) is tested here.
+      - name: Check runs of this commit
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yaml/runs?head_sha=$GITHUB_SHA&event=push" --jq .total_count)
-          echo "Build runs of $GITHUB_SHA: $n"
-          echo "exists=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          exists=true
+          for wf in build.yaml tests.yaml; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$GITHUB_SHA&event=push" --jq .total_count)
+            echo "$wf runs of $GITHUB_SHA: $n"
+            [ "$n" -gt 0 ] || exists=false
+          done
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
 
-      - name: Host tests (commit without a Build run)
+      - name: Host tests (commit without check runs)
         if: steps.build.outputs.exists != 'true'
         working-directory: esphome
         run: |
@@ -138,22 +143,24 @@ jobs:
           python3 esphome/tools/sbom.py .build/ai-meter "$TAG" "dist/ai-meter-${TAG}.sbom"
           mv "dist/ai-meter-${TAG}.sbom.licenses.txt" "dist/ai-meter-${TAG}.licenses.txt"
 
-      - name: Checks of this commit (Build workflow)
+      - name: Checks of this commit (Build and Tests workflows)
         if: steps.build.outputs.exists == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for i in $(seq 1 90); do
-            r=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yaml/runs?head_sha=$GITHUB_SHA&event=push" \
-              --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0] | "\(.status) \(.conclusion) \(.html_url)"')
-            case "$r" in
-              "completed success"*) echo "Build passed: $r"; exit 0 ;;
-              completed*) echo "::error::Build failed: $r"; exit 1 ;;
-              null*) echo "::error::the Build of this commit was cancelled (newer push): release a newer commit"; exit 1 ;;
-            esac
-            sleep 20
+          for wf in build.yaml tests.yaml; do
+            for i in $(seq 1 90); do
+              r=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$GITHUB_SHA&event=push" \
+                --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0] | "\(.status) \(.conclusion) \(.html_url)"')
+              case "$r" in
+                "completed success"*) echo "$wf passed: $r"; continue 2 ;;
+                completed*) echo "::error::$wf failed: $r"; exit 1 ;;
+                null*) echo "::error::$wf of this commit was cancelled (newer push): release a newer commit"; exit 1 ;;
+              esac
+              sleep 20
+            done
+            echo "::error::no $wf result after 30 minutes"; exit 1
           done
-          echo "::error::no Build result after 30 minutes"; exit 1
 
       - name: Release
         env:

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Host tests, configuration, firmware and emulation build. Runs once per change: for pushes to the
+# Configuration, firmware and emulation build (host tests and license check: tests.yaml). Runs once per change: for pushes to the
 # main branch, and for pull requests (other branches build through their pull request, or by hand:
 # Actions > Build > Run workflow). Releases: release.yaml.
 # Skipped when only documentation changed (Markdown, esphome/docs/). A release of such a commit
@@ -42,10 +42,6 @@ jobs:
       - name: Install ESPHome
         run: pip install "esphome==${{ steps.version.outputs.esphome }}" pillow
 
-      # every file has its copyright and license (REUSE specification, see REUSE.toml)
-      - name: Licenses (REUSE)
-        run: pip install reuse && reuse lint
-
       - name: Cache toolchains
         uses: actions/cache@v4
         with:
@@ -53,13 +49,6 @@ jobs:
             ~/.platformio
             ~/.cache/esphome
           key: esphome-${{ steps.version.outputs.esphome }}-${{ runner.os }}
-
-      - name: Host tests
-        working-directory: esphome
-        run: |
-          tests/readout/run_tests.sh
-          tests/image/run_tests.sh
-          tests/conv/run_tests.sh
 
       - name: Configuration
         working-directory: esphome

@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Host tests (readout, image pipeline, convolution kernel) and the license check (REUSE): fast,
+# without ESPHome. The firmware and emulation build is build.yaml. Skipped when only documentation
+# changed, like the build.
+name: Tests
+
+on:
+  push:
+    branches: [ESPHome]
+    paths-ignore: ["**.md", "esphome/docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "esphome/docs/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Pillow and reuse
+        run: pip install pillow reuse
+
+      # every file has its copyright and license (REUSE specification, see REUSE.toml)
+      - name: Licenses (REUSE)
+        run: reuse lint
+
+      - name: Host tests
+        working-directory: esphome
+        run: |
+          tests/readout/run_tests.sh
+          tests/image/run_tests.sh
+          tests/conv/run_tests.sh
