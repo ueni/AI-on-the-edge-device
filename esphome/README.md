@@ -548,6 +548,20 @@ Measured on an ESP32-CAM (ESP32-D0WD-V3, 240 MHz, PSRAM 80 MHz) with 8 digits
 A reading on the test device now takes about 3.3 s instead of 6 s (wait 0.58 s, decode 0.18 s,
 rotation 0 s, 5 digits 2.0 s, 1 dial 0.12 s; the marker search adds 0.36 s with alignment).
 
+**Speed-up against v1.0.1** (same device, same models; the absolute times depend on the setup):
+
+| Step | v1.0.1 | now | faster |
+|---|---|---|---|
+| Digit (each) | 3.84 s | 0.40 s | about 9.5x |
+| Dial (each) | 755 ms | 130 ms | about 6x |
+| Alignment | 2188 ms | 360–450 ms | about 5x |
+| Decode JPEG | 849 ms | 180–210 ms | about 4x |
+| Flash before the picture | 2 s | 0.5 s | 4x shorter |
+| **8 digits, 4 dials, alignment** | **37.8 s** | **about 4.4 s** | **about 8.5x** |
+
+The last row is computed from the per-step times. The documentation therefore says "about 8
+times faster" rather than giving absolute times.
+
 Of the digits, three quarters are now convolution (1.5 s for five). The element-wise layers are
 limited by the memory access: the tensors are in PSRAM (the digit model needs 87 kB, the largest
 free internal block is about 77 kB). A lookup table per channel for MUL/ADD saved only 45 ms

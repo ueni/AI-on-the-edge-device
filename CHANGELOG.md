@@ -7,7 +7,7 @@
 
 ## v1.1.0
 
-**Faster, smaller, more robust.** A reading takes seconds instead of over half a minute, models are
+**Faster, smaller, more robust.** Readings are about 8 times faster, models are
 stored compressed, the WiFi stays stable while the camera works, and the setup page has a
 shorter address.
 
@@ -16,9 +16,9 @@ shorter address.
 > internet in the browser). Your settings are kept.
 
 ### Faster readings
-- **Seconds instead of over half a minute**, with the same results bit for bit. On an ESP32-CAM,
-  8 digits, 4 dials and alignment took 37.8 s in 1.0.1 and 5.6 s after the first part of this
-  work (less since); 5 digits and 1 dial now take about 3 s. How:
+- **About 8 times faster** on the same hardware, with the same results bit for bit (measured on
+  an ESP32-CAM with 8 digits, 4 dials and alignment; the speed-up depends on the setup: digits
+  about 9x, dials about 6x, alignment about 5x, JPEG decoding about 4x). How:
   - own convolution kernel and both CPU cores;
   - faster batch normalization and LeakyReLU;
   - faster JPEG decoder, whole firmware compiled for speed;
