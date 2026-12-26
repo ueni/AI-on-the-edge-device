@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.1
+
+### Fixed
+- **Live view fast again:** in v1.2.0 the live picture came at 640x480 and took several seconds
+  per frame. It is 320x240 again, about as fast as before, with your camera settings applied.
+
+### Releases
+- The release waits for the checks of its commit instead of running them a second time.
+
 ## v1.2.0
 
 **Meter types for Home Assistant, licenses and SBOM, clearer settings.**
