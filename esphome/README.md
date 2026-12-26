@@ -344,8 +344,9 @@ The *Expert* switch (remembered in the browser) shows more:
 * *Setup › Camera* (only with `esp32_camera`): flash brightness and wait time, brightness,
   contrast, saturation, effects, mirror/flip, exposure (AEC, AEC DSP, level, value), gain (AGC,
   value, ceiling), white balance and the sensor corrections (BPC, WPC, gamma, lens correction,
-  downsize, denoise, sharpness), JPEG quality. Unset values keep the YAML value; *Use YAML values*
-  resets all.
+  downsize, denoise, sharpness), JPEG quality. The page shows the current values of the camera;
+  after a change *Save & read* stores all of them and takes the next picture with them. *Reset to
+  YAML values* forgets them (the YAML values apply again after a restart).
 * *Markers*: where they were found in the last reading; alignment options open.
 * *Digits / Dials*: the model input of each box (what the model sees) and exact x/y/w/h fields.
 * *Reading*: all post-processing options, and a trace of how the last value came about.
