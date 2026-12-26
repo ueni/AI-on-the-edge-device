@@ -1,0 +1,24 @@
+{
+  "name": "ai-meter",
+  "version": "v1.2.1+266fb65",
+  "home_assistant_domain": "esphome",
+  "new_install_prompt_erase": false,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "ota": {
+        "path": "ai-meter.ota.bin",
+        "md5": "081d089a85bff066764e5dd7be2b6d08",
+        "sha256": "b2e2f94cc554d77de2f7a534cd8e0dd671f6008a79441b379eb98cb565822208",
+        "summary": "ai-meter v1.2.1+266fb65",
+        "release_url": "https://github.com/ueni/ESPHome-AI-Meter/releases/tag/v1.2.1"
+      },
+      "parts": [
+        {
+          "path": "ai-meter.factory.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}
