@@ -454,7 +454,7 @@ void WifiSetup::handleRequest(AsyncWebServerRequest *request) {
   char ip[network::IP_ADDRESS_BUFFER_SIZE];
   std::string url = "http://";
   url += wifi::global_wifi_component->wifi_soft_ap_ip().str_to(ip);
-  url += "/aiote/";
+  url += "/setup/";
   request->redirect(url);
 }
 

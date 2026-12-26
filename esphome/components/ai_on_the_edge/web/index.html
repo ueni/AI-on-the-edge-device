@@ -287,10 +287,10 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
 
 <script>
 "use strict";
-// Talks to the firmware only through the small JSON/binary API under /aiote; everything else
+// Talks to the firmware only through the small JSON/binary API under /setup; everything else
 // (rotation preview, marker cutting and checks, ROI previews, config.ini import, backup) runs here.
 const $ = (id) => document.getElementById(id);
-const PREFIX = location.pathname.replace(/\/+$/, "").replace(/\/index\.html$/, "") || "/aiote";
+const PREFIX = location.pathname.replace(/\/+$/, "").replace(/\/index\.html$/, "") || "/setup";
 const h = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {

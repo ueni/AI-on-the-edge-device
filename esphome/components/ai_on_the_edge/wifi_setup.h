@@ -6,7 +6,7 @@
 // Without a stored network ESPHome starts the access point "<name>-<mac>". This component
 // runs before the WiFi component: it names the access point, applies the stored options and puts
 // the web interface in front of the captive portal, so that every page a phone opens on the access
-// point leads to /aiote. The network itself is stored where the captive portal stores it
+// point leads to /setup. The network itself is stored where the captive portal stores it
 // (wifi::save_wifi_sta), the options in the NVS of this component.
 
 #include "esphome/core/defines.h"
@@ -40,7 +40,7 @@ class WifiSetup : public Component, public AsyncWebHandler {
   void loop() override;
   void dump_config() override;
 
-  // AsyncWebHandler: in front of the captive portal, hands /aiote to the main component
+  // AsyncWebHandler: in front of the captive portal, hands /setup to the main component
   bool canHandle(AsyncWebServerRequest *request) const override;
   void handleRequest(AsyncWebServerRequest *request) override;
   void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) override;
@@ -54,9 +54,9 @@ class WifiSetup : public Component, public AsyncWebHandler {
 
   /// Status for the web interface (built in the main loop, any task may read it)
   std::string json() const;
-  /// Checks a POST /aiote/wifi body; on success the network is stored and the device restarts
+  /// Checks a POST /setup/wifi body; on success the network is stored and the device restarts
   bool request(const uint8_t *data, size_t len, std::string *error);
-  /// POST /aiote/hostname {"hostname": "..."} ("" = name from the YAML); restarts the device
+  /// POST /setup/hostname {"hostname": "..."} ("" = name from the YAML); restarts the device
   bool request_hostname(const uint8_t *data, size_t len, std::string *error);
 
  protected:

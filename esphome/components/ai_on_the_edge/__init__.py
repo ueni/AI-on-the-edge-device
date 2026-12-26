@@ -3,7 +3,7 @@
 Reads digital and analog meters with a camera and TFLite models. The models are built into the
 firmware and can be replaced in the web interface (stored in the "models" flash partition or on the
 SD card). The network (DHCP / static address, fallback address, DNS, NTP) is set there as well. The image related configuration (rotation, alignment markers, regions of interest,
-post-processing) is done in the web interface at http://<device>/aiote and stored on the device.
+post-processing) is done in the web interface at http://<device>/setup and stored on the device.
 """
 
 import gzip
@@ -398,7 +398,7 @@ async def to_code(config):
         # mkdir/rename/unlink on the card (ESPHome builds without them); file names stay 8.3
         esp32.add_idf_sdkconfig_option("CONFIG_VFS_SUPPORT_DIR", True)
     cg.add(var.set_network_defaults(_network_json(config[CONF_NETWORK])))
-    # the last log lines at /aiote/log (no serial cable needed)
+    # the last log lines at /setup/log (no serial cable needed)
     if "logger" in CORE.config:
         from esphome.components.logger import request_log_listener
 

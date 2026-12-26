@@ -40,7 +40,8 @@ namespace esphome::ai_on_the_edge {
 
 static const char *const TAG = "ai_on_the_edge";
 static const char *const NVS_NAMESPACE = "ai_on_the_edge";
-static const char *const URL_PREFIX = "/aiote";
+static const char *const URL_PREFIX = "/setup";
+static const char *const LEGACY_PREFIX = "/aiote";  // earlier versions: the page redirects, the API stays usable
 static constexpr size_t MAX_BODY_SIZE = 64 * 1024;
 static constexpr int MAX_MARKER_SIZE = 128;  // maximum width/height of an alignment marker
 static constexpr uint32_t MARKER_MAGIC = 0x4D524B31;  // "MRK1"
@@ -1844,28 +1845,35 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
   request->send(response);
 }
 
-static bool get_path(AsyncWebServerRequest *request, char *buf, size_t size) {
+// The route below /setup (or the old /aiote) of a request: "" for the page, "/status", ...; nullptr
+// for other paths. legacy: it came under /aiote.
+static const char *get_route(AsyncWebServerRequest *request, char *buf, size_t size, bool *legacy = nullptr) {
   char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
   StringRef url = request->url_to(url_buf);
   size_t len = std::min(url.size(), size - 1);
   memcpy(buf, url.c_str(), len);
   buf[len] = '\0';
-  return strncmp(buf, URL_PREFIX, strlen(URL_PREFIX)) == 0;
+  for (const char *prefix : {URL_PREFIX, LEGACY_PREFIX}) {
+    const size_t n = strlen(prefix);
+    if (strncmp(buf, prefix, n) == 0 && (buf[n] == '\0' || buf[n] == '/')) {
+      if (legacy != nullptr)
+        *legacy = prefix == LEGACY_PREFIX;
+      return buf + n;
+    }
+  }
+  return nullptr;
 }
 
 bool AiOnTheEdge::canHandle(AsyncWebServerRequest *request) const {
   char path[64];
-  if (!get_path(request, path, sizeof(path)))
-    return false;
-  const char *rest = path + strlen(URL_PREFIX);
-  return rest[0] == '\0' || rest[0] == '/';
+  return get_route(request, path, sizeof(path)) != nullptr;
 }
 
 void AiOnTheEdge::handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
   char path[64];
-  get_path(request, path, sizeof(path));
+  const char *route = get_route(request, path, sizeof(path));
   bool del;
-  const int slot = model_route(path + strlen(URL_PREFIX), &del);
+  const int slot = route != nullptr ? model_route(route, &del) : -1;
   if (slot >= 0 && !del) {
     this->model_upload_body_(slot, data, len, index, total);
     return;
@@ -1905,12 +1913,18 @@ void AiOnTheEdge::send_jpeg_(AsyncWebServerRequest *request) {
 
 void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
   char path[64];
-  get_path(request, path, sizeof(path));
-  const char *route = path + strlen(URL_PREFIX);
+  bool legacy = false;
+  const char *route = get_route(request, path, sizeof(path), &legacy);
+  if (route == nullptr) {
+    request->send(404, "text/plain", "Not found");
+    return;
+  }
   const bool post = request->method() == HTTP_POST;
 
   if (!post) {
-    if (route[0] == '\0' || strcmp(route, "/") == 0) {
+    if ((route[0] == '\0' || strcmp(route, "/") == 0) && legacy) {
+      request->redirect(std::string(URL_PREFIX) + "/");  // old address of the page (bookmarks)
+    } else if (route[0] == '\0' || strcmp(route, "/") == 0) {
       // the page is stored gzip compressed (see __init__.py)
       auto *response = request->beginResponse(200, "text/html", this->web_page_, this->web_page_size_);
       response->addHeader("Content-Encoding", "gzip");
