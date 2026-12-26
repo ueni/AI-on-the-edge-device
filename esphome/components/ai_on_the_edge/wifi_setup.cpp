@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "wifi_setup.h"
 
 #if defined(USE_ESP32) && defined(USE_WIFI)

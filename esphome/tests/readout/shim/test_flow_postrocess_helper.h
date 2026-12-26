@@ -1,3 +1,9 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 // Shim replacing code/test/components/jomjol-flowcontroll/test_flow_postrocess_helper.h:
 // the original post-processing tests run unchanged against the ESPHome port.

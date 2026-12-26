@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Create raw RGB test images for test_image.cpp from the reference picture of the original firmware.
 
 Usage: make_test_images.py <data dir: reference.jpg, ref0_org.jpg, ref1_org.jpg> <output dir>

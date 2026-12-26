@@ -171,7 +171,28 @@ web interface installs updates (*Device › Firmware*, also automatically). The 
 release comes from the repository secret `OTA_PASSWORD` (*Settings › Secrets and variables ›
 Actions*); without it the release build stops.
 
-## License
+## Licenses
 
-See [Licence.md](Licence.md). The models and the reading algorithms come from
-[jomjol/AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device).
+This project follows the [REUSE](https://reuse.software) specification: every file states its
+copyright and license, the license texts are in [`LICENSES/`](LICENSES).
+
+* **Own code** of this project (web interface, firmware component, model storage, network, the
+  faster kernels, tools, tests, documentation):
+  [GPL-3.0-or-later](LICENSES/GPL-3.0-or-later.txt), © Nico Ueberfeldt.
+* **Parts ported from [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device)**
+  (`readout`, `image`, `cnn`: reading of digits and dials, image processing, model interface), its
+  **models**, reference pictures and tests: the
+  [Dual Use License of AI-on-the-edge-device](Licence.md) (unchanged), © jomjol and contributors.
+  Free for private, non-commercial use; commercial use needs a license from its author. This is a
+  modified version and not provided by the original authors.
+* **Components** in the firmware (ESPHome: GPL-3.0/MIT; ESP-IDF, TensorFlow Lite Micro, ESP-NN,
+  esp32-camera: Apache-2.0; ArduinoJson and others: MIT, …): every release has an **SBOM**
+  (`*.sbom.spdx`, `*.sbom.cdx.json`), the license list of the sources (`*.source.spdx`) and the
+  license texts (`*.licenses.txt`). The web interface shows them in *Device › Firmware › Licenses &
+  security*.
+
+Note: the firmware combines ESPHome's GPL-3.0 runtime with the non-commercial parts of
+AI-on-the-edge-device. Use it privately; for anything commercial, clarify the licenses first.
+
+Security: see [SECURITY.md](SECURITY.md). Provided as is, without warranty; the reading can be
+wrong, do not use it for billing or for safety-relevant systems.

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Build, emulation and debug environment for the ESPHome port of AI-on-the-edge-device.
 #
 # - ESPHome (pinned) builds the firmware; ESP-IDF and its toolchain are downloaded on the first

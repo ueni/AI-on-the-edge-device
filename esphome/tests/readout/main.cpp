@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Runs the original post-processing unit tests of the firmware (code/test) against the
 // ESPHome port of the readout logic. See run_tests.sh.
 #include <cstdio>

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Fast int8 ADD, MUL (with a per-channel operand) and LEAKY_RELU for TFLite Micro.
 //
 // The digit models normalize every convolution output with MUL and ADD by one value per channel

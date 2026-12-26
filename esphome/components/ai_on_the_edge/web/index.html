@@ -175,6 +175,15 @@ body.has-savebar main { padding-bottom:80px; }
 /* device page */
 .device input.wide { width:100%; }
 .device { display:flex; flex-direction:column; gap:8px; max-width:820px; margin:0 auto; }
+dialog.lic { max-width:760px; width:calc(100% - 24px); max-height:calc(100% - 48px); padding:0; border:1px solid var(--line);
+  border-radius:12px; background:var(--surface); color:var(--text); }
+dialog.lic::backdrop { background:rgba(0,0,0,.55); }
+dialog.lic .lic-body { padding:4px 20px 16px; }
+dialog.lic h3 { margin:18px 0 6px; font-size:15px; }
+dialog.lic table { width:100%; border-collapse:collapse; font-size:13px; }
+dialog.lic td { padding:4px 6px; border-top:1px solid var(--line); vertical-align:top; }
+dialog.lic p, dialog.lic li { font-size:13.5px; line-height:1.45; }
+dialog.lic .lic-head { display:flex; align-items:center; gap:8px; padding:12px 20px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--surface); }
 .about { text-align:center; margin:12px 0 4px; }
 .qhelp { margin-left:6px; width:18px; height:18px; padding:0; border-radius:50%; border:1px solid var(--line, currentColor);
   background:transparent; color:inherit; font-size:11px; line-height:16px; cursor:pointer; opacity:.7; vertical-align:1px; }
@@ -1966,6 +1975,66 @@ async function autoUpdate(info) {
   }
 }
 setInterval(() => api("/device").then((r) => r.json()).then(autoUpdate).catch(() => {}), 3600e3);
+// ---------------------------------------------------------------- licenses and security
+// Open source licenses, SBOM and security information (Device > Firmware > Licenses & security)
+const REPO_URL = "https://github.com/ueni/ESPHome-AI-Meter";
+const PARENT_URL = "https://github.com/jomjol/AI-on-the-edge-device";
+// Components in the firmware; exact versions and every ESP-IDF part: the SBOM of the release
+const COMPONENTS = [
+  ["ESPHome", "GPL-3.0 (C++ runtime), MIT", "https://github.com/esphome/esphome"],
+  ["ESP-IDF (Espressif IoT Development Framework)", "Apache-2.0", "https://github.com/espressif/esp-idf"],
+  ["FreeRTOS", "MIT", "https://github.com/espressif/esp-idf/tree/master/components/freertos"],
+  ["lwIP", "BSD-3-Clause", "https://savannah.nongnu.org/projects/lwip/"],
+  ["Mbed TLS", "Apache-2.0", "https://github.com/Mbed-TLS/mbedtls"],
+  ["wpa_supplicant", "BSD-3-Clause", "https://w1.fi/wpa_supplicant/"],
+  ["TensorFlow Lite Micro (esp-tflite-micro)", "Apache-2.0", "https://github.com/espressif/esp-tflite-micro"],
+  ["ESP-NN", "Apache-2.0", "https://github.com/espressif/esp-nn"],
+  ["esp32-camera", "Apache-2.0", "https://github.com/espressif/esp32-camera"],
+  ["esp_new_jpeg", "Espressif MIT", "https://components.espressif.com/components/espressif/esp_new_jpeg"],
+  ["esp_jpeg", "Apache-2.0", "https://components.espressif.com/components/espressif/esp_jpeg"],
+  ["mDNS", "Apache-2.0", "https://github.com/espressif/esp-protocols"],
+  ["ArduinoJson", "MIT", "https://github.com/bblanchon/ArduinoJson"],
+  ["libsodium", "ISC, MIT", "https://github.com/esphome/libsodium"],
+  ["noise-c", "MIT", "https://github.com/esphome/noise-c"],
+  ["multipart-parser", "MIT", "https://github.com/zorxx/multipart-parser"],
+  ["miniz (in the ESP32 ROM, for the model compression)", "MIT", "https://github.com/richgel999/miniz"],
+];
+function openLicenses() {
+  const f = (D.info && D.info.firmware) || {}, m = /^(v\d+\.\d+\.\d+)/.exec(f.version || ""), tag = m && m[1];
+  const rel = (file) => tag ? `${REPO_URL}/releases/download/${tag}/ai-meter-${tag}.${file}` : `${REPO_URL}/releases`;
+  const link = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
+  const d = h("dialog", { class: "lic", onclose: () => d.remove() },
+    h("div", { class: "lic-head" }, h("h2", {}, "Licenses & security"), h("span", { class: "spacer" }),
+      h("button", { class: "btn ghost small", onclick: () => d.close() }, "Close")),
+    h("div", { class: "lic-body" },
+      h("p", {}, h("b", {}, "ESPHome - AI Meter"), ` ${f.version || ""} by Nico Ueberfeldt · `, link(REPO_URL, "project page and source code")),
+      h("h3", {}, "Licenses of this firmware"),
+      h("ul", {},
+        h("li", {}, "Own code of this project (web interface, firmware component, model storage, network, faster kernels): ",
+          link(`${REPO_URL}/blob/ESPHome/LICENSES/GPL-3.0-or-later.txt`, "GNU General Public License v3.0 or later"), "."),
+        h("li", {}, "Ported from ", link(PARENT_URL, "AI-on-the-edge-device"), " by jomjol and contributors (reading of digits and dials, image processing, model interface), and the default models: ",
+          link(`${REPO_URL}/blob/ESPHome/Licence.md`, "Dual Use License of AI-on-the-edge-device"),
+          ". Free for private, non-commercial use; commercial use needs a license from its author. This is a modified version, not provided by the original authors."),
+        h("li", {}, "Each file states its license (", link("https://reuse.software", "REUSE"), "); the list of all files: ", link(rel("source.spdx"), "source SBOM"), ".")),
+      h("h3", {}, "Open source components"),
+      h("table", {}, h("tbody", {}, COMPONENTS.map(([n, l, u]) => h("tr", {}, h("td", {}, link(u, n)), h("td", {}, l))))),
+      h("p", { class: "muted" }, "Full license texts and copyright notices: ", link(rel("licenses.txt"), "license texts of this version"), "."),
+      h("h3", {}, "Software bill of materials (SBOM)"),
+      h("p", {}, "All components with their versions and licenses, for this version: ",
+        link(rel("sbom.spdx"), "SPDX"), " · ", link(rel("sbom.cdx.json"), "CycloneDX"),
+        tag ? "." : " (this is a development build: see the releases)."),
+      h("h3", {}, "Security"),
+      h("ul", {},
+        h("li", {}, "Security fixes come as new releases. Install them in Device › Firmware, or switch on automatic updates. Only the latest release receives fixes."),
+        h("li", {}, "Found a vulnerability? Please report it privately: ", link(`${REPO_URL}/security`, "GitHub › Security › Report a vulnerability"), " (see SECURITY.md), not as a public issue."),
+        h("li", {}, "This setup page has no login: keep the device in a trusted network. Encrypt the connection to Home Assistant (Device › Home Assistant) and use an OTA password."),
+        h("li", {}, "A failed update is rolled back by the device itself.")),
+      h("h3", {}, "Disclaimer"),
+      h("p", {}, "Provided as is, without warranty. The reading uses neural networks and can be wrong: do not use it for billing or for safety-relevant systems. ",
+        "This is non-commercial open source software. If you build it into a product that you place on the market, you become its manufacturer under the regulations that apply (e.g. the EU Cyber Resilience Act), and commercial use also needs a license for the parts from AI-on-the-edge-device.")));
+  document.body.append(d);
+  d.showModal();
+}
 function renderFw() {
   const f = D.info.firmware || {}, a = U.avail, up = a && newer(a.version, f.version);
   return [
@@ -1990,6 +2059,10 @@ function renderFw() {
       h("button", { class: "btn small", disabled: !!D.restarting, onclick: () => { if (U.confirmRestart) restartDevice(); else { U.confirmRestart = true; renderDevice(); setTimeout(() => { U.confirmRestart = false; renderDevice(); }, 5000); } } },
         U.confirmRestart ? "Click again to restart" : "Restart device"),
       h("span", { class: "muted small" }, "The device is offline for about 15 seconds.")),
+    h("hr", { class: "sep" }),
+    h("div", { class: "row" },
+      h("button", { class: "btn small", onclick: openLicenses }, "Licenses & security"),
+      h("span", { class: "muted small" }, "Open source licenses, SBOM, how to report a vulnerability")),
   ];
 }
 // Device page: every card is a section that opens and closes (state kept in this browser)

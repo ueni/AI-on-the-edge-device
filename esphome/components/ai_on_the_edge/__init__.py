@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """AI-on-the-edge-device as an ESPHome component.
 
 Reads digital and analog meters with a camera and TFLite models. The models are built into the

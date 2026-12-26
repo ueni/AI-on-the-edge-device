@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Host test of the convolution kernel against the TFLite reference.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

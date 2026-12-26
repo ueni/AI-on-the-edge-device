@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Emulation of the ESPHome firmware in Espressif QEMU, to try out the web interface without
 # hardware. The camera is simulated with the pictures in images/, the network is the emulated
 # OpenCores Ethernet of QEMU.

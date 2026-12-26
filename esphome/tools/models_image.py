@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Image of the "models" partition with the default models, for the first flash over USB.
 
 The models are not built into the firmware (it would not fit with -O2 any more); they live in

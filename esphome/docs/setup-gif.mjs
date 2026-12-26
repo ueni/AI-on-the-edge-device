@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Animated GIF of the setup for README.md: docs/images/setup.gif (dark theme).
 //
 //   cd esphome/sim && ./run-qemu.sh                      # the emulation, web interface on :8080
