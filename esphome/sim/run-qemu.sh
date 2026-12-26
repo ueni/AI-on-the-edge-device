@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the emulation firmware and run it in Espressif QEMU.
 #
-#   ./run-qemu.sh            build (if needed) and run; web interface: http://localhost:8080/aiote
+#   ./run-qemu.sh            build (if needed) and run; web interface: http://localhost:8080/setup
 #   ./run-qemu.sh --debug    wait for GDB on localhost:1234 before starting the CPU
 #   ./run-qemu.sh --reset    start with an erased flash (forget the settings made in the web UI)
 #   ./run-qemu.sh --no-build run the last build
@@ -86,6 +86,6 @@ if [[ $debug -eq 1 ]]; then
   echo "Waiting for GDB on localhost:${GDB_PORT} (ELF: $STATE_DIR/firmware.elf)"
 fi
 
-echo "Web interface: http://localhost:${HTTP_PORT}/aiote   (quit QEMU: Ctrl-A X)"
+echo "Web interface: http://localhost:${HTTP_PORT}/setup   (quit QEMU: Ctrl-A X)"
 # shellcheck disable=SC2086
 exec qemu-system-xtensa "${QEMU_ARGS[@]}" ${QEMU_EXTRA:-}

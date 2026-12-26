@@ -1,7 +1,7 @@
 // Screenshots of the web interface for esphome/README.md (light theme, 1280 px wide, plus a phone).
 //
 //   cd esphome/sim && ./run-qemu.sh                      # the emulation, web interface on :8080
-//   node esphome/docs/screenshots.mjs <chrome> http://localhost:8080/aiote /tmp/shots
+//   node esphome/docs/screenshots.mjs <chrome> http://localhost:8080/setup /tmp/shots
 //
 // <chrome>: a Chrome/Chromium binary (e.g. chrome-headless-shell). Needs Node 22 (built-in WebSocket).
 // The camera panel needs an esp32_camera: for its screenshot the status is completed with the

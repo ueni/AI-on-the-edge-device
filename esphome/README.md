@@ -41,9 +41,9 @@ esphome run ai-on-the-edge-esp32cam.yaml
 
 **First setup:** without a WiFi network the device opens the access point
 `ai-meter-<mac>` (last 6 hex digits of the MAC address, open). Join it with a phone or
-laptop: the setup page opens by itself (otherwise `http://192.168.4.1/aiote`) on *Device › WiFi*.
+laptop: the setup page opens by itself (otherwise `http://192.168.4.1/setup`) on *Device › WiFi*.
 Choose the network, enter the password and save; the device restarts and joins it, and is then
-at `http://ai-meter-<mac>.local/aiote` (host name changeable in *Device › Network*). When the network cannot be reached, the access point comes back
+at `http://ai-meter-<mac>.local/setup` (host name changeable in *Device › Network*). When the network cannot be reached, the access point comes back
 after about a minute.
 
 The models live in the 512 kB `models` partition, not in the firmware: the two default models
@@ -161,7 +161,8 @@ servers can be changed in the web interface. The component raises lwIP's limit o
 
 ## Web interface
 
-Open `http://<device>/aiote`. The settings are stored in NVS on the device and survive
+Open `http://<device>/setup` (earlier versions: `/aiote`; that address still leads there, and
+the API answers under both). The settings are stored in NVS on the device and survive
 firmware updates. The page follows the light/dark setting of the browser and works on phones:
 
 <p align="center"><img src="docs/images/mobile.jpg" width="720" alt="Overview, setup and device page on a phone"></p>
@@ -259,7 +260,7 @@ a summary (network, address, version, models).
   models of the project fit, also the 348 kB `dig-class11_1701_s2`.
 * **Network**: the address comes from DHCP. Without a DHCP answer (or a reachable WiFi) the device
   opens its access point `ai-meter-<mac>` after `ap_timeout` (90 s) and keeps trying to connect
-  meanwhile; the web interface is then at http://192.168.4.1/aiote. Optionally own DNS servers
+  meanwhile; the web interface is then at http://192.168.4.1/setup. Optionally own DNS servers
   instead of the ones from DHCP (the DHCP ones come back when switched off). The fixed and fallback
   addresses of earlier versions are gone: stored ones are ignored, the device uses DHCP.
 * **Time**: device time, synchronization state and up to three NTP servers (empty: the servers of
@@ -318,7 +319,7 @@ average, and the live stream gives about 5 frames/s.
 A weak supply (PC port) makes it much worse: use a power supply.
 
 When the device does not connect, the WiFi section names the reason (wrong password or weak
-signal, number of attempts, signal strength). The last 16 kB of the log are at `/aiote/log`, also
+signal, number of attempts, signal strength). The last 16 kB of the log are at `/setup/log`, also
 without a serial cable.
 
 ### Expert mode
@@ -363,27 +364,27 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 
 | Method | Path | |
 |---|---|---|
-| GET | `/aiote` | Web interface |
-| GET | `/aiote/status` | Status, last results, alignment, models, stage times, memory, camera, address (JSON) |
-| GET | `/aiote/device` | Model storage and slots, WiFi state and networks nearby, network settings and current address, time (JSON) |
-| POST | `/aiote/hostname` | `{"hostname": "..."}` (`""`: the name from the YAML); restarts the device |
-| POST | `/aiote/api_key` | `{"key": "<base64, 32 bytes>"}`, `{"key": ""}` removes it |
-| POST | `/aiote/performance` | `{"cpu_mhz": 0}` (default), `80`, `160` or `240` |
-| POST | `/aiote/wifi` | `{"ssid", "password", "hidden", "min_auth": "wpa"/"wpa2"/"wpa3"}`; without `password` the stored one is kept (same network). Restarts the device |
-| POST | `/aiote/model/digit`, `/aiote/model/analog` | Upload a model: 64 byte header (`ModelHeader` in `model_store.h`) + `.tflite` |
-| POST | `/aiote/model/digit/delete`, `/aiote/model/analog/delete` | Remove the uploaded model |
-| POST | `/aiote/network` | Network and NTP settings (JSON, keys as in `/aiote/device` → `network.settings`) |
-| GET/POST | `/aiote/config` | Configuration (JSON, see below) |
-| GET | `/aiote/raw.jpg` | Last image from the camera |
-| GET/POST | `/aiote/marker0`, `/aiote/marker1` | Marker: `uint16 x, y, w, h` (little endian) + RGB data |
-| POST | `/aiote/trigger` | Take a reading |
+| GET | `/setup` | Web interface |
+| GET | `/setup/status` | Status, last results, alignment, models, stage times, memory, camera, address (JSON) |
+| GET | `/setup/device` | Model storage and slots, WiFi state and networks nearby, network settings and current address, time (JSON) |
+| POST | `/setup/hostname` | `{"hostname": "..."}` (`""`: the name from the YAML); restarts the device |
+| POST | `/setup/api_key` | `{"key": "<base64, 32 bytes>"}`, `{"key": ""}` removes it |
+| POST | `/setup/performance` | `{"cpu_mhz": 0}` (default), `80`, `160` or `240` |
+| POST | `/setup/wifi` | `{"ssid", "password", "hidden", "min_auth": "wpa"/"wpa2"/"wpa3"}`; without `password` the stored one is kept (same network). Restarts the device |
+| POST | `/setup/model/digit`, `/setup/model/analog` | Upload a model: 64 byte header (`ModelHeader` in `model_store.h`) + `.tflite` |
+| POST | `/setup/model/digit/delete`, `/setup/model/analog/delete` | Remove the uploaded model |
+| POST | `/setup/network` | Network and NTP settings (JSON, keys as in `/setup/device` → `network.settings`) |
+| GET/POST | `/setup/config` | Configuration (JSON, see below) |
+| GET | `/setup/raw.jpg` | Last image from the camera |
+| GET/POST | `/setup/marker0`, `/setup/marker1` | Marker: `uint16 x, y, w, h` (little endian) + RGB data |
+| POST | `/setup/trigger` | Take a reading |
 | GET | `:81/live.mjpg` | Live stream (multipart JPEG, `Content-Length` per frame) on its own server: each frame goes out as soon as the camera has it; readings pause while it runs |
-| GET | `/aiote/live.jpg` | Live picture (320x240): each request keeps the live view on for 10 s; readings pause meanwhile. 503 until the first frame. Used when port 81 is not reachable |
-| GET | `/aiote/log` | The last 16 kB of the log (text) |
-| POST | `/aiote/live_flash`, `/aiote/live_stop` | `{"brightness": 0..100}`: flash in the live view (%, 0: off); end the live view |
-| POST | `/aiote/restart` | Restart the device |
+| GET | `/setup/live.jpg` | Live picture (320x240): each request keeps the live view on for 10 s; readings pause meanwhile. 503 until the first frame. Used when port 81 is not reachable |
+| GET | `/setup/log` | The last 16 kB of the log (text) |
+| POST | `/setup/live_flash`, `/setup/live_stop` | `{"brightness": 0..100}`: flash in the live view (%, 0: off); end the live view |
+| POST | `/setup/restart` | Restart the device |
 | POST | `/update` | Firmware update (multipart, ESPHome web server OTA) |
-| POST | `/aiote/previous_value` | `{"number": "main", "value": 123.4}` |
+| POST | `/setup/previous_value` | `{"number": "main", "value": 123.4}` |
 
 JSON bodies are limited to 64 kB; models are streamed. While a reading runs, a model upload
 answers 409.
@@ -427,7 +428,7 @@ ESP32 with network and PSRAM, so QEMU is used.
 
 ```bash
 cd esphome/sim
-./run-qemu.sh                # build and run; web interface: http://localhost:8080/aiote
+./run-qemu.sh                # build and run; web interface: http://localhost:8080/setup
 ./run-qemu.sh --reset        # erase the flash: back to default_config / default_markers
 ./run-qemu.sh --debug        # wait for GDB on :1234 (VS Code: "Emulation: debug firmware")
 ```

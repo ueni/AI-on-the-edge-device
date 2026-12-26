@@ -132,7 +132,7 @@
     },
     {
       "label": "Emulation: run",
-      "detail": "Build and start the firmware in QEMU; web interface on http://localhost:8080/aiote (quit: Ctrl-A X)",
+      "detail": "Build and start the firmware in QEMU; web interface on http://localhost:8080/setup (quit: Ctrl-A X)",
       "type": "shell",
       "command": "./run-qemu.sh",
       "options": { "cwd": "${workspaceFolder}/esphome/sim", "env": { "ESPHOME_BUILD_PATH": "${workspaceFolder}/.build" } },
@@ -213,7 +213,7 @@
       "id": "openWebUi",
       "type": "command",
       "command": "simpleBrowser.show",
-      "args": "http://localhost:8080/aiote"
+      "args": "http://localhost:8080/setup"
     }
   ]
 }

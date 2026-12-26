@@ -15,7 +15,7 @@ cd esphome
 cp secrets.yaml.example secrets.yaml      # fill in WiFi etc.
 esphome compile ai-on-the-edge-esp32cam.yaml
 ./tests/readout/run_tests.sh              # host unit tests
-sim/run-qemu.sh                           # emulation, web interface on http://localhost:8080/aiote
+sim/run-qemu.sh                           # emulation, web interface on http://localhost:8080/setup
 esphome dashboard .                       # dashboard on port 6052
 ```
 

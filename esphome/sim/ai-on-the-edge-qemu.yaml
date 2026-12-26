@@ -2,7 +2,7 @@
 # hardware. The camera is simulated with the pictures in images/, the network is the emulated
 # OpenCores Ethernet of QEMU.
 #
-#   ./run-qemu.sh            then open http://localhost:8080/aiote
+#   ./run-qemu.sh            then open http://localhost:8080/setup
 #
 # Not meant for real devices.
 esphome:

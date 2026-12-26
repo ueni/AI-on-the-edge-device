@@ -1,6 +1,6 @@
 #pragma once
 
-// The last log lines in PSRAM, served at /aiote/log: the log without a serial cable (the API needs
+// The last log lines in PSRAM, served at /setup/log: the log without a serial cable (the API needs
 // Home Assistant's key, and the captive portal covers /events while the access point runs).
 
 #include "esphome/core/defines.h"

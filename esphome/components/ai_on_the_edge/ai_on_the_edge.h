@@ -193,7 +193,7 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   // camera::CameraListener
   void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
 
-  // AsyncWebHandler (web configuration interface below /aiote)
+  // AsyncWebHandler (web configuration interface below /setup)
   bool canHandle(AsyncWebServerRequest *request) const override;
   void handleRequest(AsyncWebServerRequest *request) override;
   void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) override;
@@ -236,7 +236,7 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   void set_model_storage(ModelStorage storage) { this->model_storage_ = storage; }
   /// Network settings used while none are stored (JSON, see NetworkManager)
   void set_network_defaults(const char *json) { this->network_.set_defaults_json(json); }
-  /// last log lines at /aiote/log (called before App.setup(), so the boot is in it)
+  /// last log lines at /setup/log (called before App.setup(), so the boot is in it)
   void start_log_buffer(size_t size) { this->log_.start(size); }
   void set_tensor_arena_size(size_t size) { this->arena_size_ = size; }
   void set_image_timeout(uint32_t ms) { this->image_timeout_ = ms; }
