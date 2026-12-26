@@ -958,7 +958,7 @@ const PANELS = {
       h("div", { class: "row" }, h("button", { class: "btn small", onclick: () => pickFiles("image/*", false, (f) => markerFromFile(S.markerSlot, f[0])) }, "Load image for marker " + (S.markerSlot + 1) + "…")),
       h("details", { open: S.expert }, h("summary", {}, "Alignment options"),
         field("Method", null, h("select", { onchange: (e) => edit(() => (al.algorithm = e.target.value)) },
-          [["default", "Standard"], ["high_accuracy", "High accuracy (slow)"], ["fast", "Fast"], ["off", "Off"]].map(([v, t]) => h("option", { value: v, selected: al.algorithm === v }, t)))),
+          [["default", "Standard"], ["off", "Off"]].map(([v, t]) => h("option", { value: v, selected: (al.algorithm === "off" ? "off" : "default") === v }, t)))),
         field("Search range x (px)", "How far the camera may have moved", num(al, "search_x", { int: true, min: 1, max: 200 })),
         field("Search range y (px)", null, num(al, "search_y", { int: true, min: 1, max: 200 }))),
     ];
@@ -1189,7 +1189,7 @@ function parseIni(text, cfg, refs, warn) {
         else if (k === "antialiasing") cfg.antialiasing = bool(v);
         else if (k === "searchfieldx") cfg.alignment.search_x = parseInt(v);
         else if (k === "searchfieldy") cfg.alignment.search_y = parseInt(v);
-        else if (k === "alignmentalgo") cfg.alignment.algorithm = { highaccuracy: "high_accuracy", fast: "fast", off: "off" }[v.toLowerCase()] || "default";
+        else if (k === "alignmentalgo") cfg.alignment.algorithm = v.toLowerCase() === "off" ? "off" : "default";  // HighAccuracy, Fast: standard
       } else {
         const p = line.split(/\s+/);
         if (p.length === 3) refs.push({ file: p[0], x: parseInt(p[1]), y: parseInt(p[2]) });

@@ -81,11 +81,12 @@ void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy,
 /// Shift the image content by (dx, dy). Port of CRotateImage::Translate.
 void translate_image(RgbImage &img, RgbImage &tmp, int dx, int dy);
 
+/// Standard: normalized cross-correlation on the red channel. The "high accuracy" (all channels) and
+/// "fast" (reuse the last position) modes of the original firmware were removed: settings that still
+/// name them use the standard search.
 enum class AlignmentAlgorithm : uint8_t {
-  DEFAULT = 0,    ///< sum of squared differences on the red channel only
-  HIGH_ACCURACY,  ///< sum of squared differences on all channels
-  FAST,           ///< check the last position first, full search if it changed
-  OFF,
+  DEFAULT = 0,
+  OFF = 3,
 };
 
 /// One alignment marker.
@@ -96,28 +97,21 @@ struct ReferenceMarker {
   int found_x{0};       ///< position found in the last round
   int found_y{0};
   float score{0};       ///< match quality at the found position (correlation, -1..1)
-  // State of the fast algorithm
-  int fast_x{-1};
-  int fast_y{-1};
-  float fast_sad{-1};
 };
 
-/// Search `marker` in `img` around its target position. Returns true if the fast algorithm could use
-/// the previous position. Port of CFindTemplate::FindTemplate.
-bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, int search_y, AlignmentAlgorithm algo,
-                   float sad_criteria = 0.05f);
+/// Search `marker` in `img` around its target position. Port of CFindTemplate::FindTemplate.
+void find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, int search_y);
 
 struct AlignmentResult {
   int dx{0};
   int dy{0};
   float angle{0};
-  bool fast_hit{false};
 };
 
 /// Align `img` using two markers: find both, translate and rotate the image so that the markers
 /// are at their target positions. Port of CAlignAndCutImage::Align.
 AlignmentResult align_image(RgbImage &img, RgbImage &tmp, ReferenceMarker &ref0, ReferenceMarker &ref1, int search_x,
-                            int search_y, AlignmentAlgorithm algo, bool antialiasing);
+                            int search_y, bool antialiasing);
 
 /// The processed picture (rotation and flip, then shift and rotation of the alignment) as a mapping to
 /// the decoded camera picture: render_region() computes only the pixels that are needed, with the same
@@ -145,7 +139,7 @@ bool render_region(const RgbImage &raw, const Geometry &g, bool aligned, int x, 
 /// align_image() on the mapping: the markers are searched in their search ranges only (rendered into
 /// `patch`), the result goes into the alignment of `g`.
 AlignmentResult align_markers(const RgbImage &raw, Geometry &g, ReferenceMarker &ref0, ReferenceMarker &ref1,
-                              int search_x, int search_y, AlignmentAlgorithm algo, RgbImage &patch);
+                              int search_x, int search_y, RgbImage &patch);
 
 /// Cut the region (x, y, w, h) of `src` and resample it to the size of `dst` (dst must be allocated).
 /// Uses a separable Mitchell filter, like stbir_resize_uint8 in the original firmware.

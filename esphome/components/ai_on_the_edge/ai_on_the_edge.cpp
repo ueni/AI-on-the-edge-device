@@ -307,11 +307,8 @@ static void parse_camera(JsonObjectConst c, CameraSettings &out) {
   get("flash", out.flash, 0, 100);
 }
 
+// "high_accuracy" and "fast" (removed) use the standard search
 static AlignmentAlgorithm parse_algo(const std::string &s) {
-  if (s == "high_accuracy")
-    return AlignmentAlgorithm::HIGH_ACCURACY;
-  if (s == "fast")
-    return AlignmentAlgorithm::FAST;
   if (s == "off")
     return AlignmentAlgorithm::OFF;
   return AlignmentAlgorithm::DEFAULT;
@@ -319,10 +316,6 @@ static AlignmentAlgorithm parse_algo(const std::string &s) {
 
 static const char *algo_to_string(AlignmentAlgorithm a) {
   switch (a) {
-    case AlignmentAlgorithm::HIGH_ACCURACY:
-      return "high_accuracy";
-    case AlignmentAlgorithm::FAST:
-      return "fast";
     case AlignmentAlgorithm::OFF:
       return "off";
     default:
@@ -404,9 +397,6 @@ bool AiOnTheEdge::apply_config_(const std::string &json, std::string *error) {
   this->apply_interval_(cfg.interval_s);
   this->camera_settings_ = cfg.camera;
   this->camera_settings_dirty_ = true;  // applied by loop(), the camera driver is not thread safe
-  for (auto &m : this->markers_) {
-    m.fast_x = m.fast_y = -1;
-  }
 
   for (auto *number : this->numbers_) {
     number->digits().clear();
@@ -505,7 +495,6 @@ bool AiOnTheEdge::set_marker_(int index, const uint8_t *body, size_t len, std::s
   memcpy(m.image.data(), body + sizeof(hdr), (size_t) hdr.width * hdr.height * 3);
   m.target_x = hdr.x;
   m.target_y = hdr.y;
-  m.fast_x = m.fast_y = -1;
   return true;
 }
 
@@ -1429,7 +1418,7 @@ bool AiOnTheEdge::run_pipeline_() {
       this->markers_[1].image.valid()) {
     this->set_status_("aligning image");
     this->alignment_ = align_markers(this->image_, this->geometry_, this->markers_[0], this->markers_[1],
-                                     this->search_x_, this->search_y_, this->align_algo_, this->patch_);
+                                     this->search_x_, this->search_y_, this->patch_);
     ESP_LOGD(TAG, "Alignment: dx %d, dy %d, angle %.2f", this->alignment_.dx, this->alignment_.dy,
              this->alignment_.angle);
     vTaskDelay(1);
