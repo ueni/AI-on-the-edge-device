@@ -952,6 +952,12 @@ void AiOnTheEdge::live_loop_() {
         s->set_framesize(s, (framesize_t) this->live_framesize_);
         this->live_framesize_ = -1;
       }
+      // set_framesize() of the OV2640 rewrites sensor and DSP registers (e.g. CTRL2: downsize and
+      // more back on): the stored settings again, for the live picture and the readings after it
+      if (this->state_.load() == FlowState::IDLE)
+        this->apply_camera_settings_();
+      else
+        this->camera_settings_dirty_ = true;
     }
 #endif
     if (!want) {
