@@ -10,6 +10,7 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include <esp_heap_caps.h>
 #include <esp_http_server.h>
@@ -968,6 +969,34 @@ void AiOnTheEdge::on_camera_image(const std::shared_ptr<camera::CameraImage> &im
   xTaskNotifyGive(this->task_);
 }
 
+#ifdef AIOTE_ESP32_CAMERA
+// The sensor's frame size and the one esp32_camera is configured with: update_camera_parameters()
+// restarts the driver at the configured size whenever they differ.
+static void set_camera_frame_size(esp32_camera::ESP32Camera *cam, sensor_t *s, framesize_t size) {
+  static const std::pair<framesize_t, esp32_camera::ESP32CameraFrameSize> SIZES[] = {
+      {FRAMESIZE_QQVGA, esp32_camera::ESP32_CAMERA_SIZE_160X120},
+      {FRAMESIZE_QCIF, esp32_camera::ESP32_CAMERA_SIZE_176X144},
+      {FRAMESIZE_HQVGA, esp32_camera::ESP32_CAMERA_SIZE_240X176},
+      {FRAMESIZE_QVGA, esp32_camera::ESP32_CAMERA_SIZE_320X240},
+      {FRAMESIZE_CIF, esp32_camera::ESP32_CAMERA_SIZE_400X296},
+      {FRAMESIZE_VGA, esp32_camera::ESP32_CAMERA_SIZE_640X480},
+      {FRAMESIZE_SVGA, esp32_camera::ESP32_CAMERA_SIZE_800X600},
+      {FRAMESIZE_XGA, esp32_camera::ESP32_CAMERA_SIZE_1024X768},
+      {FRAMESIZE_SXGA, esp32_camera::ESP32_CAMERA_SIZE_1280X1024},
+      {FRAMESIZE_UXGA, esp32_camera::ESP32_CAMERA_SIZE_1600X1200},
+  };
+  s->set_framesize(s, size);
+  if (cam == nullptr)
+    return;
+  for (const auto &e : SIZES) {
+    if (e.first == size) {
+      cam->set_frame_size(e.second);
+      return;
+    }
+  }
+}
+#endif
+
 // Live view in the main loop: flash on while it runs, one frame requested after the other
 void AiOnTheEdge::live_loop_() {
   const bool want = (int32_t) (this->live_until_.load() - millis()) > 0;
@@ -983,9 +1012,9 @@ void AiOnTheEdge::live_loop_() {
       sensor_t *s = esp_camera_sensor_get();
       if (want) {
         this->live_framesize_ = s->status.framesize;
-        s->set_framesize(s, FRAMESIZE_QVGA);
+        set_camera_frame_size(this->esp32_camera_, s, FRAMESIZE_QVGA);
       } else if (this->live_framesize_ >= 0) {
-        s->set_framesize(s, (framesize_t) this->live_framesize_);
+        set_camera_frame_size(this->esp32_camera_, s, (framesize_t) this->live_framesize_);
         this->live_framesize_ = -1;
       }
       // set_framesize() of the OV2640 rewrites sensor and DSP registers (e.g. CTRL2: downsize and
