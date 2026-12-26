@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Build the emulation firmware and run it in Espressif QEMU.
 #
 #   ./run-qemu.sh            build (if needed) and run; web interface: http://localhost:8080/setup
@@ -6,13 +11,15 @@
 #   ./run-qemu.sh --reset    start with an erased flash (forget the settings made in the web UI)
 #   ./run-qemu.sh --no-build run the last build
 #
-# Environment: HTTP_PORT (8080), GDB_PORT (1234), QEMU_EXTRA (additional QEMU arguments)
+# Environment: HTTP_PORT (8080), API_PORT (6053: the ESPHome API, e.g. for Home Assistant), GDB_PORT (1234),
+#              QEMU_EXTRA (additional QEMU arguments)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CONFIG="$HERE/ai-on-the-edge-qemu.yaml"
 NAME="ai-meter-qemu"
 HTTP_PORT="${HTTP_PORT:-8080}"
+API_PORT="${API_PORT:-6053}"
 GDB_PORT="${GDB_PORT:-1234}"
 STATE_DIR="$HERE/.qemu"
 FLASH="$STATE_DIR/flash.bin"
@@ -77,7 +84,7 @@ QEMU_ARGS=(
   -machine esp32
   -m 4M                                   # PSRAM
   -drive "file=$FLASH,if=mtd,format=raw"
-  -nic "user,model=open_eth,hostfwd=tcp::${HTTP_PORT}-:80"
+  -nic "user,model=open_eth,hostfwd=tcp::${HTTP_PORT}-:80,hostfwd=tcp::${API_PORT}-:6053"
   -global driver=timer.esp32.timg,property=wdt_disable,value=true
   -serial mon:stdio
 )

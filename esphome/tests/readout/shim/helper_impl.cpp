@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "test_flow_postrocess_helper.h"
 
 int g_test_failures = 0;

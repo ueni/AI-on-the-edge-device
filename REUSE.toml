@@ -1,0 +1,45 @@
+version = 1
+SPDX-PackageName = "ESPHome - AI Meter"
+SPDX-PackageSupplier = "Nico Ueberfeldt <https://github.com/ueni>"
+SPDX-PackageDownloadLocation = "https://github.com/ueni/ESPHome-AI-Meter"
+
+# Licenses of files that cannot carry an SPDX header. Source files have their own header:
+# GPL-3.0-or-later for the code of this project, LicenseRef-AI-on-the-edge-Dual-Use for the
+# parts ported from AI-on-the-edge-device (readout, image, cnn).
+
+# The license of AI-on-the-edge-device, unchanged as its section 2 asks (copy in LICENSES/)
+[[annotations]]
+path = "Licence.md"
+precedence = "override"
+SPDX-FileCopyrightText = "jomjol and the contributors of AI-on-the-edge-device <https://github.com/jomjol/AI-on-the-edge-device>"
+SPDX-License-Identifier = "LicenseRef-AI-on-the-edge-Dual-Use"
+
+# From AI-on-the-edge-device: the models, the reference pictures (emulation, tests; meter-2.jpg is
+# reference.jpg shifted and rotated) and its post-processing tests, which run unchanged here
+[[annotations]]
+path = [
+  "esphome/models/**",
+  "esphome/sim/images/**",
+  "esphome/tests/image/data/**",
+  "esphome/tests/readout/upstream/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "jomjol and the contributors of AI-on-the-edge-device <https://github.com/jomjol/AI-on-the-edge-device>"
+SPDX-License-Identifier = "LicenseRef-AI-on-the-edge-Dual-Use"
+
+# Everything else of this project without a header: web interface, documentation, screenshots,
+# configuration
+[[annotations]]
+path = [
+  "esphome/components/ai_on_the_edge/web/**",
+  "esphome/docs/images/**",
+  "**/*.md",
+  "**/*.json",
+  "**/.gitignore",
+  "esphome/VERSION",
+  "esphome/partitions-4mb-models.csv",
+  "esphome/secrets.yaml.example",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Nico Ueberfeldt"
+SPDX-License-Identifier = "GPL-3.0-or-later"

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Host test of the image pipeline: alignment of a shifted and rotated picture with the
 // alignment markers of the original firmware (data/, from sd-card/config of the original).
 #include <algorithm>

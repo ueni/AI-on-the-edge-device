@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Additional tests for the ESPHome specific parts of the readout logic.
 #include "readout.h"
 

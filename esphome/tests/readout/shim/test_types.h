@@ -1,3 +1,9 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 #include "readout.h"
 enum t_CNNType { AutoDetect, Analogue, Analogue100, Digit, DigitHyprid10, DoubleHyprid10, Digit100, None };

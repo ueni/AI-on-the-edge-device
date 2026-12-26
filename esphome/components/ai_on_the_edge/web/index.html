@@ -175,6 +175,20 @@ body.has-savebar main { padding-bottom:80px; }
 /* device page */
 .device input.wide { width:100%; }
 .device { display:flex; flex-direction:column; gap:8px; max-width:820px; margin:0 auto; }
+dialog.lic { max-width:760px; width:calc(100% - 24px); max-height:calc(100% - 48px); padding:0; border:1px solid var(--line);
+  border-radius:12px; background:var(--surface); color:var(--text); }
+dialog.lic::backdrop { background:rgba(0,0,0,.55); }
+dialog.lic .lic-body { padding:4px 20px 16px; }
+dialog.lic h3 { margin:18px 0 6px; font-size:15px; }
+dialog.lic table { width:100%; border-collapse:collapse; font-size:13px; }
+dialog.lic td { padding:4px 6px; border-top:1px solid var(--line); vertical-align:top; }
+dialog.lic p, dialog.lic li { font-size:13.5px; line-height:1.45; }
+dialog.lic .lic-head { display:flex; align-items:center; gap:8px; padding:12px 20px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--surface); }
+.about { text-align:center; margin:12px 0 4px; }
+.qhelp { margin-left:6px; width:18px; height:18px; padding:0; border-radius:50%; border:1px solid var(--line, currentColor);
+  background:transparent; color:inherit; font-size:11px; line-height:16px; cursor:pointer; opacity:.7; vertical-align:1px; }
+.qhelp:hover, .qhelp[aria-expanded="true"] { opacity:1; }
+.camhelp { font-size:13px; margin:-2px 0 6px; padding:8px 10px; border-radius:8px; background:var(--surface2); }
 .device > .card { padding:0; }
 .acc-head { display:flex; align-items:center; gap:8px; width:100%; padding:10px 14px; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; border-radius:var(--radius); }
 .acc-head:hover { background:var(--surface2); }
@@ -271,6 +285,10 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
       <div class="card stack" id="devHa" hidden></div>
       <div class="card stack" id="devModels"></div>
       <div class="card stack" id="devPerf" hidden></div>
+      <p class="about muted small">ESPHome - AI Meter by <a href="https://github.com/ueni" target="_blank" rel="noopener">Nico Ueberfeldt</a>
+        (<a href="https://github.com/ueni/ESPHome-AI-Meter" target="_blank" rel="noopener">project page</a>),
+        based on <a href="https://github.com/jomjol/AI-on-the-edge-device" target="_blank" rel="noopener">AI-on-the-edge-device</a>
+        by jomjol and contributors: its reading and its models.</p>
     </div>
   </section>
 </main>
@@ -868,6 +886,35 @@ const CAM = [
   ["dcw", "Downsize (DCW)", "bool"],
   ["denoise", "Denoise", "range", 0, 8],
 ];
+// Explanations for everyone, shown with the ? next to a setting
+const CAM_HELP = {
+  flash: "How bright the LED next to the camera shines while the picture is taken. Raise it if the picture is dark; lower it if there are bright reflections on the meter glass.",
+  capture_delay: "How long the light is on before the picture is taken, so the camera can adjust to the brightness. Empty: the value from the firmware (0.5 s). Longer if the first pictures come out too dark.",
+  brightness: "Makes the whole picture lighter or darker. Use it if the digits are hard to see.",
+  contrast: "The difference between light and dark. More contrast makes dark digits stand out more on a light background.",
+  saturation: "How strong the colours are. Has little effect on the reading; turn it down for a calmer picture.",
+  sharpness: "Makes edges crisper or softer. Some cameras ignore this setting.",
+  special_effect: "Colour filters such as black and white. Normally \"none\": the models were trained on normal pictures.",
+  hmirror: "Mirrors the picture left to right, e.g. if the camera sees the meter through a mirror.",
+  vflip: "Turns the picture upside down, e.g. if the camera is mounted upside down. (Small turns are made in Setup › Picture.)",
+  jpeg_quality: "How finely the picture is stored. Smaller number = better picture, but larger and slower. 6 to 12 is a good range.",
+  aec: "The camera chooses the exposure by itself. Recommended; switch it off only if the picture flickers between light and dark.",
+  ae_level: "Brighter or darker than the automatic exposure would choose. Only works with automatic exposure.",
+  aec_value: "How long the camera collects light, when automatic exposure is off. Higher = brighter, but possibly blurry.",
+  aec2: "Extra processing for low light. Can help in dark places, but makes the picture slower or noisier.",
+  agc: "The camera amplifies the picture by itself when it is too dark. Switched off, \"Gain\" below applies.",
+  agc_gain: "How much a dark picture is amplified, when automatic gain is off. More gain = brighter but grainier.",
+  gain_ceiling: "The most the automatic gain may amplify. Lower values give less grain, but darker pictures in poor light.",
+  awb: "The camera corrects the colour of the light by itself (e.g. yellowish lamp light). Usually leave it on.",
+  awb_gain: "Lets the automatic white balance adjust the colour strength as well. Usually leave it on.",
+  wb_mode: "Which light the colours are corrected for. \"auto\" fits almost always; with the flash, \"office\" or \"home\" can look more natural.",
+  bpc: "Hides single pixels that are always dark (sensor flaws).",
+  wpc: "Hides single pixels that are always bright (sensor flaws).",
+  raw_gma: "Adjusts the brightness curve so that dark areas look natural. Usually leave it on.",
+  lenc: "Evens out the darker corners that small lenses cause. Usually leave it on.",
+  dcw: "Lets the camera shrink the picture itself (faster). Usually leave it on.",
+  denoise: "Smooths out grain in the picture. Higher values look calmer but can blur thin lines.",
+};
 function camPanel() {
   const info = (S.status && S.status.camera) || {}, sensor = info.sensor || {};
   if (!info.settings) return [h("div", { class: "card-head" }, h("h2", {}, "Camera")),
@@ -900,8 +947,12 @@ function camPanel() {
       const o = h("output", {}, cur);
       ctl = h("span", { class: "ctl" }, h("input", { type: "range", min: a, max: b, value: cur, oninput: (e) => (o.textContent = e.target.value), onchange: (e) => { setv(k, +e.target.value); renderSetup(); } }), o);
     }
+    const open = S.camHelp === k;
     out.push(h("div", { class: "field" }, h("span", {}, label,
+      CAM_HELP[k] && h("button", { type: "button", class: "qhelp", title: "What is this?", "aria-expanded": String(open),
+        onclick: () => { S.camHelp = open ? null : k; renderSetup(); } }, "?"),
       typeof hint === "string" && kind !== "select" && h("span", { class: "hint" }, hint === "%" || hint === "ms" ? "" : hint)), ctl));
+    if (open) out.push(h("div", { class: "camhelp" }, CAM_HELP[k]));
   }
   if (sensor.pid) out.push(h("p", { class: "muted small" }, `Sensor ID 0x${(+sensor.pid).toString(16)}.`));
   return out;
@@ -1594,6 +1645,9 @@ function renderModels() {
       h("span", { class: "muted small" }, { flash: "stored in flash", sd_card: "stored on the SD card", none: "" }[m.storage])),
     m.storage === "none" && h("div", { class: "msg warn" }, "Model upload is not available" + (m.error ? `: ${m.error}.` : ".") + " See the README (partition table / model_storage)."),
     spaceBar(m),
+    h("p", { class: "muted small" }, "Which model fits your meter? ",
+      h("a", { href: "https://jomjol.github.io/AI-on-the-edge-device-docs/Choosing-the-Model/", target: "_blank", rel: "noopener" }, "Description of the models"),
+      " (AI-on-the-edge-device documentation)."),
     modelSlot(0), h("hr", { class: "sep" }), modelSlot(1)];
 }
 
@@ -1756,11 +1810,41 @@ function hostnameFields() {
       h("button", { class: "btn ghost small", onclick: () => { H.name = null; renderDevice(); } }, "Discard"),
       h("span", { class: "hint muted small" }, "Home Assistant finds the device again under the new name; if not, add it again."))];
 }
+// Meter type per meter: device class, unit and icon of the value in Home Assistant (keys from the
+// firmware, sensor.py METER_TYPES). Home Assistant reads them when it connects: saving restarts.
+const METER_TYPE_LABELS = {
+  water_m3: "Water meter · m³", water_l: "Water meter · litres", gas_m3: "Gas meter · m³",
+  electricity_kwh: "Electricity meter · kWh", heat_kwh: "Heat meter · kWh", heat_mwh: "Heat meter · MWh",
+  other: "Other counter · no unit",
+};
+async function saveMeterTypes() {
+  try { await api("/meter_type", { json: { types: H.types } }); H.types = null; waitRestart("Meter type stored. The device restarts…"); }
+  catch (e) { toast(e.message, true); }
+}
+function meterTypeFields(a) {
+  if (!a.meters || !a.meters.length || !a.meter_types) return null;
+  const stored = a.meters.map((m) => m.type);
+  if (!H.types || H.types.length !== stored.length) H.types = stored.slice();
+  const changed = H.types.some((t, i) => t !== stored[i]);
+  return [
+    h("div", { class: "group" }, "Meter type"),
+    a.meters.map((m, i) => field(a.meters.length > 1 ? `Meter “${m.name}”` : "Meter",
+      "What Home Assistant shows: device class, unit and icon of the value (Energy dashboard).",
+      h("select", { onchange: (e) => { H.types[i] = +e.target.value; renderDevice(); } },
+        h("option", { value: 0, selected: H.types[i] === 0 }, `As in the firmware (${m.yaml || "YAML"})`),
+        a.meter_types.map((k, j) => h("option", { value: j + 1, selected: H.types[i] === j + 1 }, METER_TYPE_LABELS[k] || k))))),
+    changed && h("div", { class: "row" },
+      h("button", { class: "btn primary small", onclick: saveMeterTypes }, "Save & restart"),
+      h("button", { class: "btn ghost small", onclick: () => { H.types = stored.slice(); renderDevice(); } }, "Discard"),
+      h("span", { class: "hint muted small" }, "Home Assistant takes the new type when the device is back. A new unit starts new long-term statistics.")),
+  ];
+}
 function renderHa() {
   const a = D.info.api, wi = D.info.wifi, host = wi ? wi.hostname : null;
   return [
     h("div", { class: "card-head" }, h("h2", {}, "Home Assistant"), h("span", { class: "spacer" }),
       h("span", { class: "badge " + (a.has_key ? "ok" : "warn") }, a.has_key ? "encrypted" : "no key")),
+    meterTypeFields(a),
     h("div", { class: "group" }, "Encryption key (API)"),
     !a.settable ? h("div", { class: "msg" }, a.from_yaml ? "The key is fixed in the YAML (api: encryption: key). Remove it there to manage the key here."
       : "Encryption is not enabled in the firmware (api: encryption: {}).") : [
@@ -1891,6 +1975,66 @@ async function autoUpdate(info) {
   }
 }
 setInterval(() => api("/device").then((r) => r.json()).then(autoUpdate).catch(() => {}), 3600e3);
+// ---------------------------------------------------------------- licenses and security
+// Open source licenses, SBOM and security information (Device > Firmware > Licenses & security)
+const REPO_URL = "https://github.com/ueni/ESPHome-AI-Meter";
+const PARENT_URL = "https://github.com/jomjol/AI-on-the-edge-device";
+// Components in the firmware; exact versions and every ESP-IDF part: the SBOM of the release
+const COMPONENTS = [
+  ["ESPHome", "GPL-3.0 (C++ runtime), MIT", "https://github.com/esphome/esphome"],
+  ["ESP-IDF (Espressif IoT Development Framework)", "Apache-2.0", "https://github.com/espressif/esp-idf"],
+  ["FreeRTOS", "MIT", "https://github.com/espressif/esp-idf/tree/master/components/freertos"],
+  ["lwIP", "BSD-3-Clause", "https://savannah.nongnu.org/projects/lwip/"],
+  ["Mbed TLS", "Apache-2.0", "https://github.com/Mbed-TLS/mbedtls"],
+  ["wpa_supplicant", "BSD-3-Clause", "https://w1.fi/wpa_supplicant/"],
+  ["TensorFlow Lite Micro (esp-tflite-micro)", "Apache-2.0", "https://github.com/espressif/esp-tflite-micro"],
+  ["ESP-NN", "Apache-2.0", "https://github.com/espressif/esp-nn"],
+  ["esp32-camera", "Apache-2.0", "https://github.com/espressif/esp32-camera"],
+  ["esp_new_jpeg", "Espressif MIT", "https://components.espressif.com/components/espressif/esp_new_jpeg"],
+  ["esp_jpeg", "Apache-2.0", "https://components.espressif.com/components/espressif/esp_jpeg"],
+  ["mDNS", "Apache-2.0", "https://github.com/espressif/esp-protocols"],
+  ["ArduinoJson", "MIT", "https://github.com/bblanchon/ArduinoJson"],
+  ["libsodium", "ISC, MIT", "https://github.com/esphome/libsodium"],
+  ["noise-c", "MIT", "https://github.com/esphome/noise-c"],
+  ["multipart-parser", "MIT", "https://github.com/zorxx/multipart-parser"],
+  ["miniz (in the ESP32 ROM, for the model compression)", "MIT", "https://github.com/richgel999/miniz"],
+];
+function openLicenses() {
+  const f = (D.info && D.info.firmware) || {}, m = /^(v\d+\.\d+\.\d+)/.exec(f.version || ""), tag = m && m[1];
+  const rel = (file) => tag ? `${REPO_URL}/releases/download/${tag}/ai-meter-${tag}.${file}` : `${REPO_URL}/releases`;
+  const link = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
+  const d = h("dialog", { class: "lic", onclose: () => d.remove() },
+    h("div", { class: "lic-head" }, h("h2", {}, "Licenses & security"), h("span", { class: "spacer" }),
+      h("button", { class: "btn ghost small", onclick: () => d.close() }, "Close")),
+    h("div", { class: "lic-body" },
+      h("p", {}, h("b", {}, "ESPHome - AI Meter"), ` ${f.version || ""} by Nico Ueberfeldt · `, link(REPO_URL, "project page and source code")),
+      h("h3", {}, "Licenses of this firmware"),
+      h("ul", {},
+        h("li", {}, "Own code of this project (web interface, firmware component, model storage, network, faster kernels): ",
+          link(`${REPO_URL}/blob/ESPHome/LICENSES/GPL-3.0-or-later.txt`, "GNU General Public License v3.0 or later"), "."),
+        h("li", {}, "Ported from ", link(PARENT_URL, "AI-on-the-edge-device"), " by jomjol and contributors (reading of digits and dials, image processing, model interface), and the default models: ",
+          link(`${REPO_URL}/blob/ESPHome/Licence.md`, "Dual Use License of AI-on-the-edge-device"),
+          ". Free for private, non-commercial use; commercial use needs a license from its author. This is a modified version, not provided by the original authors."),
+        h("li", {}, "Each file states its license (", link("https://reuse.software", "REUSE"), "); the list of all files: ", link(rel("source.spdx"), "source SBOM"), ".")),
+      h("h3", {}, "Open source components"),
+      h("table", {}, h("tbody", {}, COMPONENTS.map(([n, l, u]) => h("tr", {}, h("td", {}, link(u, n)), h("td", {}, l))))),
+      h("p", { class: "muted" }, "Full license texts and copyright notices: ", link(rel("licenses.txt"), "license texts of this version"), "."),
+      h("h3", {}, "Software bill of materials (SBOM)"),
+      h("p", {}, "All components with their versions and licenses, for this version: ",
+        link(rel("sbom.spdx"), "SPDX"), " · ", link(rel("sbom.cdx.json"), "CycloneDX"),
+        tag ? "." : " (this is a development build: see the releases)."),
+      h("h3", {}, "Security"),
+      h("ul", {},
+        h("li", {}, "Security fixes come as new releases. Install them in Device › Firmware, or switch on automatic updates. Only the latest release receives fixes."),
+        h("li", {}, "Found a vulnerability? Please report it privately: ", link(`${REPO_URL}/security`, "GitHub › Security › Report a vulnerability"), " (see SECURITY.md), not as a public issue."),
+        h("li", {}, "This setup page has no login: keep the device in a trusted network. Encrypt the connection to Home Assistant (Device › Home Assistant) and use an OTA password."),
+        h("li", {}, "A failed update is rolled back by the device itself.")),
+      h("h3", {}, "Disclaimer"),
+      h("p", {}, "Provided as is, without warranty. The reading uses neural networks and can be wrong: do not use it for billing or for safety-relevant systems. ",
+        "This is non-commercial open source software. If you build it into a product that you place on the market, you become its manufacturer under the regulations that apply (e.g. the EU Cyber Resilience Act), and commercial use also needs a license for the parts from AI-on-the-edge-device.")));
+  document.body.append(d);
+  d.showModal();
+}
 function renderFw() {
   const f = D.info.firmware || {}, a = U.avail, up = a && newer(a.version, f.version);
   return [
@@ -1915,6 +2059,10 @@ function renderFw() {
       h("button", { class: "btn small", disabled: !!D.restarting, onclick: () => { if (U.confirmRestart) restartDevice(); else { U.confirmRestart = true; renderDevice(); setTimeout(() => { U.confirmRestart = false; renderDevice(); }, 5000); } } },
         U.confirmRestart ? "Click again to restart" : "Restart device"),
       h("span", { class: "muted small" }, "The device is offline for about 15 seconds.")),
+    h("hr", { class: "sep" }),
+    h("div", { class: "row" },
+      h("button", { class: "btn small", onclick: openLicenses }, "Licenses & security"),
+      h("span", { class: "muted small" }, "Open source licenses, SBOM, how to report a vulnerability")),
   ];
 }
 // Device page: every card is a section that opens and closes (state kept in this browser)
@@ -1923,7 +2071,7 @@ const SUMMARY = {
   devWifi: () => { const w = D.info.wifi; return w.connected ? `${w.ssid} · ${signal(w.rssi)[1]}` : w.mode === "access_point" ? `access point ${w.ap_ssid}` : "connecting…"; },
   devNetwork: () => [D.info.wifi && D.info.wifi.hostname, D.info.network.current.ip].filter(Boolean).join(" · "),
   devFw: () => (U.avail && newer(U.avail.version, (D.info.firmware || {}).version) ? `update ${U.avail.version} available` : ""),
-  devHa: () => "",
+  devHa: () => { const a = D.info.api || {}; return (a.meters || []).map((m) => m.type ? METER_TYPE_LABELS[a.meter_types[m.type - 1]] || "" : m.yaml).join(", "); },
   devModels: () => ["digit", "analog"].map((k) => { const m = D.info.models[k] || {}; return m.uploaded && m.active === "uploaded" ? m.uploaded.name : m.builtin ? m.builtin.name : "—"; }).join(" · "),
   devPerf: () => "",
 };

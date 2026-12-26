@@ -1,39 +1,53 @@
-<h1 align="center">AI on the Edge Device for ESPHome</h1>
+<h1 align="center">ESPHome - AI Meter</h1>
 
-<p align="center">Reads water, gas and electricity meters with an ESP32-CAM and sends the value to Home Assistant.</p>
+<p align="center">Reads your water, gas or electricity meter with a small camera and sends the value to Home Assistant.</p>
 
-This is a port of [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device) by jomjol
-and [its contributors](https://github.com/jomjol/AI-on-the-edge-device/graphs/contributors) to
-[ESPHome](https://esphome.io). The meter is read with the same algorithms and TFLite models as the
-original firmware: alignment with two markers, cutting of the digit and dial regions, the CNN models and
-the post-processing (previous value, rate checks, extended resolution, …). Everything is set up in a web
-interface on the device; Home Assistant gets the values over the ESPHome API.
+An ESP32-CAM (a camera board for about 10 €) hangs in front of your meter, takes a picture every few
+minutes, reads the digits and dials with a small neural network right on the board, and reports the
+value to Home Assistant. No cloud, no SD card, no soldering.
+
+ESPHome - AI Meter builds on [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device)
+by jomjol and [its contributors](https://github.com/jomjol/AI-on-the-edge-device/graphs/contributors):
+the proven reading (alignment, digit and dial recognition, plausibility checks) and its trained
+models. On top of that, this version concentrates on three things:
+
+* **Performance:** a reading takes about 3 seconds instead of half a minute. Both processor cores
+  work on it, and the results are exactly the same as before.
+* **Stability:** the WiFi stays stable while the camera works. A failed update rolls back by itself.
+  If the network is gone, the device opens its own access point so you can always reach it.
+* **Ease of use with Home Assistant:** the device runs on [ESPHome](https://esphome.io). Home
+  Assistant finds it by itself through the ESPHome integration: encrypted, no MQTT broker, no YAML
+  in Home Assistant, ready for the Energy dashboard.
+
+Everything lives in the board's own memory: settings, web interface and models. **No SD card
+needed.** The whole setup happens in the browser, also on your phone.
 
 <p align="center">
   <img src="esphome/docs/images/setup.gif" width="760" alt="The setup in the web interface: picture, markers, drawing a digit box, dials, reading, save">
 </p>
 
-## What this version does better
+## Why you'll like it
 
-Compared with the original firmware it was forked from:
+* **No SD card:** flash the firmware once, done. Nothing that can wear out or come loose.
+* **Set up in minutes:** connect your phone to the WiFi `ai-meter-…`, choose your home network,
+  then follow six guided steps. Draw a box around each digit with the mouse or your finger, and you
+  see right away what the device reads.
+* **Home Assistant without fuss:** the device shows up by itself. Choose water, gas, electricity
+  or heat, and it lands in the right place of the Energy dashboard.
+* **Fast:** a reading takes about 3 seconds, so the meter can be read as often as every 30 seconds,
+  with the flash on only briefly.
+* **Reliable markers:** the picture is aligned with two reference points. They're found even
+  when the light changes, and the page tells you whether a point is a good choice.
+* **Models with one click:** the recommended models come with the firmware. Others can be chosen in
+  the browser; if one is ever missing, one click installs the defaults.
+* **Updates in the browser:** new versions from GitHub with one click, or automatically. If an
+  update fails, the device goes back to the previous version by itself.
+* **Easy camera adjustment:** a live picture with adjustable flash helps to mount and focus the camera.
+* **Modern web interface:** works on phones, dark mode, and an expert mode for those who want to
+  dig deeper (camera settings, what the models see, diagnostics).
 
-| | Original firmware | This version |
-|---|---|---|
-| **SD card** | needed: settings, WiFi, web pages and models live on it | **not needed**: settings in flash (NVS), web interface and models in the firmware's flash |
-| **First setup** | write `wlan.ini` on the SD card | connect to the WiFi `ai-meter-<mac>`, choose your network in the browser |
-| **Home Assistant** | MQTT broker and discovery | native ESPHome integration: found automatically, encrypted, no broker |
-| **Reading speed** (5 digits, 1 dial, ESP32-CAM) | – | **about 3 s** for a reading, using both cores, with the same results bit for bit |
-| **Setup** | many pages and settings | guided in 6 steps; boxes drawn with the mouse, the result of every box right on the picture, undo |
-| **Markers** | pixel difference: easily lost when the light changes | normalized cross-correlation: found also in a brighter or darker picture; the browser rates a marker before you use it |
-| **Models** | copied to the SD card | chosen in the browser, checked and compressed there and uploaded; the default models installed with one click if none is there |
-| **Updates** | upload a file | from the GitHub releases in the browser, also automatically; a crashing update is rolled back by itself |
-| **Adjusting the camera** | single pictures | live picture with the flash brightness, camera settings applied with *Save & read* |
-| **Web interface** | classic pages | modern, works on phones, dark mode; expert mode for camera, model inputs and diagnostics |
-| **Development** | – | emulation in QEMU, host tests and a build check on every pull request, VS Code tasks |
-
-The reading itself (alignment, cutting of the digits and dials, the CNN models and the
-post-processing) is the same as in the original and uses its models. Not included: MQTT, InfluxDB,
-webhooks, GPIO handling, the SD card for settings and the old web interface.
+Compared with the original firmware, some extras are not included: MQTT, InfluxDB, webhooks and
+GPIO control. If you need those, the original is the right choice.
 
 ## Features
 
@@ -94,7 +108,7 @@ You get these entities:
 
 | Entity | |
 |---|---|
-| **Value** | the meter reading (m³, device class *water*, *total increasing*): ready for the **Energy dashboard** (*Settings › Dashboards › Energy › Water consumption*) |
+| **Value** | the meter reading (*total increasing*; device class and unit from the meter type, default water, m³): ready for the **Energy dashboard** (*Settings › Dashboards › Energy*) |
 | Rate | consumption per minute |
 | Raw value, Error | what the models read, and why a reading was rejected |
 | Status, Processing time | what the device is doing, how long the last reading took |
@@ -102,8 +116,13 @@ You get these entities:
 | Flash, Camera | the LED and the camera picture |
 | Firmware version | e.g. `v1.1.0+abc1234`, also in the device info |
 
-For a gas or electricity meter, change the unit and device class of *Value* in the YAML (e.g.
-`device_class: gas`). Example automation, a notification on a leak:
+**Meter type:** water, gas, electricity or heat? Choose it in *Device › Home Assistant › Meter type*
+(default: water meter, m³). Options: water (m³ or litres), gas (m³), electricity (kWh), heat (kWh or MWh),
+other counter. It sets the device class, unit and icon of *Value* (and the units of *Rate* and *Change*),
+so the meter lands in the right place of the Energy dashboard. The device restarts and Home Assistant
+takes the new type when it reconnects. "As in the firmware" uses what the YAML says.
+
+Example automation, a notification on a leak:
 
 ```yaml
 automation:
@@ -152,7 +171,28 @@ web interface installs updates (*Device › Firmware*, also automatically). The 
 release comes from the repository secret `OTA_PASSWORD` (*Settings › Secrets and variables ›
 Actions*); without it the release build stops.
 
-## License
+## Licenses
 
-See [Licence.md](Licence.md). The models and the reading algorithms come from
-[jomjol/AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device).
+This project follows the [REUSE](https://reuse.software) specification: every file states its
+copyright and license, the license texts are in [`LICENSES/`](LICENSES).
+
+* **Own code** of this project (web interface, firmware component, model storage, network, the
+  faster kernels, tools, tests, documentation):
+  [GPL-3.0-or-later](LICENSES/GPL-3.0-or-later.txt), © Nico Ueberfeldt.
+* **Parts ported from [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device)**
+  (`readout`, `image`, `cnn`: reading of digits and dials, image processing, model interface), its
+  **models**, reference pictures and tests: the
+  [Dual Use License of AI-on-the-edge-device](Licence.md) (unchanged), © jomjol and contributors.
+  Free for private, non-commercial use; commercial use needs a license from its author. This is a
+  modified version and not provided by the original authors.
+* **Components** in the firmware (ESPHome: GPL-3.0/MIT; ESP-IDF, TensorFlow Lite Micro, ESP-NN,
+  esp32-camera: Apache-2.0; ArduinoJson and others: MIT, …): every release has an **SBOM**
+  (`*.sbom.spdx`, `*.sbom.cdx.json`), the license list of the sources (`*.source.spdx`) and the
+  license texts (`*.licenses.txt`). The web interface shows them in *Device › Firmware › Licenses &
+  security*.
+
+Note: the firmware combines ESPHome's GPL-3.0 runtime with the non-commercial parts of
+AI-on-the-edge-device. Use it privately; for anything commercial, clarify the licenses first.
+
+Security: see [SECURITY.md](SECURITY.md). Provided as is, without warranty; the reading can be
+wrong, do not use it for billing or for safety-relevant systems.

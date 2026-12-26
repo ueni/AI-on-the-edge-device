@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
@@ -10,7 +14,50 @@ from esphome.const import (
     UNIT_SECOND,
 )
 
-from . import CONF_AI_ON_THE_EDGE_ID, CONF_METER_ID, AiOnTheEdge, MeterNumber
+from esphome.core import CORE
+from esphome.core.entity_helpers import (
+    register_device_class,
+    register_icon,
+    register_unit_of_measurement,
+)
+
+from . import CONF_AI_ON_THE_EDGE_ID, CONF_METER_ID, AiOnTheEdge, MeterNumber, ai_on_the_edge_ns
+
+MeterSensor = ai_on_the_edge_ns.class_("MeterSensor", sensor.Sensor)
+
+# Meter types to choose from in the web interface (Device > Home Assistant): key, device class,
+# unit, unit of the rate (per minute), icon. The web interface has a label per key; append only
+# (the choice is stored as the position).
+METER_TYPES = [
+    ("water_m3", "water", "m³", "m³/min", "mdi:water"),
+    ("water_l", "water", "L", "L/min", "mdi:water"),
+    ("gas_m3", "gas", "m³", "m³/min", "mdi:fire"),
+    ("electricity_kwh", "energy", "kWh", "kWh/min", "mdi:flash"),
+    ("heat_kwh", "energy", "kWh", "kWh/min", "mdi:radiator"),
+    ("heat_mwh", "energy", "MWh", "MWh/min", "mdi:radiator"),
+    ("other", "", "", "", "mdi:counter"),
+]
+_KEY_TYPES_DONE = "ai_on_the_edge_meter_types"
+
+
+def _register_meter_types(hub):
+    if CORE.data.get(_KEY_TYPES_DONE):
+        return
+    CORE.data[_KEY_TYPES_DONE] = True
+    # the fields MeterSensor writes exist only with these
+    cg.add_define("USE_ENTITY_DEVICE_CLASS")
+    cg.add_define("USE_ENTITY_UNIT_OF_MEASUREMENT")
+    cg.add_define("USE_ENTITY_ICON")
+    for key, device_class, unit, rate_unit, icon in METER_TYPES:
+        cg.add(
+            hub.add_meter_type(
+                key,
+                register_device_class(device_class),
+                register_unit_of_measurement(unit),
+                register_unit_of_measurement(rate_unit),
+                register_icon(icon),
+            )
+        )
 
 DEPENDENCIES = ["ai_on_the_edge"]
 
@@ -29,15 +76,18 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(CONF_AI_ON_THE_EDGE_ID): cv.use_id(AiOnTheEdge),
             cv.Optional(CONF_METER_ID): cv.use_id(MeterNumber),
             cv.Optional(CONF_VALUE): sensor.sensor_schema(
+                MeterSensor,
                 state_class=STATE_CLASS_TOTAL_INCREASING,
                 icon="mdi:counter",
             ),
             cv.Optional(CONF_RATE): sensor.sensor_schema(
+                MeterSensor,
                 state_class=STATE_CLASS_MEASUREMENT,
                 icon="mdi:speedometer",
                 accuracy_decimals=4,
             ),
             cv.Optional(CONF_CHANGE): sensor.sensor_schema(
+                MeterSensor,
                 state_class=STATE_CLASS_MEASUREMENT,
                 icon="mdi:delta",
                 accuracy_decimals=4,
@@ -61,6 +111,7 @@ async def to_code(config):
     meter_keys = (CONF_VALUE, CONF_RATE, CONF_CHANGE)
     if any(k in config for k in meter_keys):
         meter = await cg.get_variable(config[CONF_METER_ID])
+        _register_meter_types(hub)
         for key, setter in (
             (CONF_VALUE, "set_value_sensor"),
             (CONF_RATE, "set_rate_sensor"),

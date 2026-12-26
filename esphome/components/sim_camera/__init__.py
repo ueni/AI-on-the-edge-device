@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Simulated camera for the QEMU emulation: delivers JPEG files built into the firmware.
 
 Each requested picture is the next file of the list, so a sequence of pictures (e.g. a meter
