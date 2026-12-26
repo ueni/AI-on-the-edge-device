@@ -1,6 +1,6 @@
-# AI-on-the-edge-device for ESPHome
+# ESPHome - AI Meter: technical details
 
-This directory contains a port of AI-on-the-edge-device to [ESPHome](https://esphome.io).
+This directory contains ESPHome - AI Meter, based on [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device), for [ESPHome](https://esphome.io).
 The meter is read with the same algorithms and TFLite models as the original firmware:
 alignment with two markers, cutting of the regions of interest (ROIs), digit and analog
 models, and the post-processing (previous value, rate checks, extended resolution, …).
