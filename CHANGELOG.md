@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- **Meter type for Home Assistant:** *Device › Home Assistant* sets water (m³ or litres), gas,
+  electricity, heat or other. It sets the device class, unit and icon, so gas and electricity
+  meters no longer show up as water meters (default stays water, m³).
+
 ## v1.1.0
 
 **Faster, smaller, more robust.** A reading takes seconds instead of over half a minute, models are

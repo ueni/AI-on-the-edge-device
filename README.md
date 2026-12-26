@@ -108,7 +108,7 @@ You get these entities:
 
 | Entity | |
 |---|---|
-| **Value** | the meter reading (m³, device class *water*, *total increasing*): ready for the **Energy dashboard** (*Settings › Dashboards › Energy › Water consumption*) |
+| **Value** | the meter reading (*total increasing*; device class and unit from the meter type, default water, m³): ready for the **Energy dashboard** (*Settings › Dashboards › Energy*) |
 | Rate | consumption per minute |
 | Raw value, Error | what the models read, and why a reading was rejected |
 | Status, Processing time | what the device is doing, how long the last reading took |
@@ -116,8 +116,13 @@ You get these entities:
 | Flash, Camera | the LED and the camera picture |
 | Firmware version | e.g. `v1.1.0+abc1234`, also in the device info |
 
-For a gas or electricity meter, change the unit and device class of *Value* in the YAML (e.g.
-`device_class: gas`). Example automation, a notification on a leak:
+**Meter type:** water, gas, electricity or heat? Choose it in *Device › Home Assistant › Meter type*
+(default: water meter, m³). Options: water (m³ or litres), gas (m³), electricity (kWh), heat (kWh or MWh),
+other counter. It sets the device class, unit and icon of *Value* (and the units of *Rate* and *Change*),
+so the meter lands in the right place of the Energy dashboard. The device restarts and Home Assistant
+takes the new type when it reconnects. "As in the firmware" uses what the YAML says.
+
+Example automation, a notification on a leak:
 
 ```yaml
 automation:
