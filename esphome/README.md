@@ -50,8 +50,11 @@ The models live in the 512 kB `models` partition, not in the firmware: the two d
 take 369 kB, and without them the firmware fits compiled for speed (`-O2`). The factory image of
 a release and the VS Code task *USB: flash factory image with the default models* write them
 (`tools/models_image.py` builds the partition image). Other models are loaded in the web
-interface (*Device › Models*) without building the firmware again; a slot without a model shows
-a hint there.
+interface (*Device › Models*) without building the firmware again; a bar there shows the space
+used (stored and uncompressed) of the partition. When a model the meter needs is missing (empty
+partition, damaged model, or models a firmware cannot read), the page offers to install the
+default models: the browser downloads them from GitHub and uploads them (without internet, e.g.
+in access point mode, download them on a computer and load them in *Device › Models*).
 
 **Updating from a firmware with built-in models (1.0.x):** upload the models in *Device ›
 Models* first (the recommended ones are in the list), then update: the new firmware has none
@@ -242,11 +245,18 @@ a summary (network, address, version, models).
   anything is sent: TFLite schema, RGB input, number of outputs (→ model type, e.g.
   `digit_hybrid10`), only operators the firmware contains, the free space, and whether it is a
   digit or a dial model. It then uploads it with a header (size, CRC-32, type). The device writes
-  it while it arrives, checks size and CRC, and only then uses it. A failed upload leaves the slot empty
+  it while it arrives, checks size and CRC, and only then uses it. The page compresses the model
+  first (raw deflate with the browser's `CompressionStream`, about 15 % smaller); the device
+  decompresses it into PSRAM with the decoder in the ROM of the ESP32 (130 ms for the digit model,
+  once after the upload and at the start). Models stored by older versions (uncompressed) are still
+  used. A failed upload leaves the slot empty
   in flash (the built-in model is used, if there is one); on the SD card the previous model stays. *Use built-in model* (*Remove model* without one) removes the uploaded one. No
-  reading runs during an upload. With `model_storage: flash` the digit model may be up to 316 kB
-  and the dial model up to 188 kB (all models of the project except the old 348 kB
-  `dig-class11_1701_s2` fit).
+  reading runs during an upload. With `model_storage: flash` both models share the 512 kB of the
+  partition: the digit model starts at the beginning, the dial model ends at the end, and each may
+  use what the other leaves free (with the default dial model, a digit model of up to about 460 kB
+  compressed; before, the slots were fixed at 316 and 188 kB). A digit model that needs the room
+  moves the dial model to the end (dial models stored by older versions sit at 320 kB). All
+  models of the project fit, also the 348 kB `dig-class11_1701_s2`.
 * **Network**: the address comes from DHCP. Without a DHCP answer (or a reachable WiFi) the device
   opens its access point `ai-meter-<mac>` after `ap_timeout` (90 s) and keeps trying to connect
   meanwhile; the web interface is then at http://192.168.4.1/aiote. Optionally own DNS servers

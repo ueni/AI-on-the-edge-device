@@ -1015,7 +1015,8 @@ void AiOnTheEdge::loop() {
   if (state == FlowState::UPDATING_MODEL) {
     bool done = false;
     if (this->select_pending_.load() != 0 && xSemaphoreTake(this->store_mutex_, 0) == pdTRUE) {
-      const uint8_t pending = this->select_pending_.exchange(0);
+      // + the analog model, if a digit upload moved it to make room (its data is elsewhere now)
+      const uint8_t pending = this->select_pending_.exchange(0) | (this->store_.take_moved() ? 2 : 0);
       for (int slot = 0; slot < 2; slot++) {
         if (pending & (1 << slot))
           this->select_model_(slot);
@@ -1030,6 +1031,8 @@ void AiOnTheEdge::loop() {
         this->select_model_(this->upload_slot_);
         this->upload_slot_ = -1;
       }
+      if (this->store_.take_moved())
+        this->select_model_(1);
       done = true;
       xSemaphoreGive(this->store_mutex_);
     }
@@ -1573,6 +1576,7 @@ void AiOnTheEdge::update_status_json_() {
   }
 #endif
 
+  doc["models_storage"] = this->store_.medium_name();  // set once in setup()
   JsonObject models = doc["models"].to<JsonObject>();
   auto add_model = [&](const char *key, CnnModel *m) {
     if (m == nullptr)
@@ -1639,7 +1643,7 @@ void AiOnTheEdge::select_model_(int slot) {
     else
       model = std::make_unique<CnnModel>(data, size, ModelType::AUTO, slot == 0 ? 0.5f : 0.0f);
     this->active_source_[slot] = 2;
-    this->active_name_[slot] = hdr.name;
+    this->active_name_[slot] = model_name(hdr);
   } else if (builtin.data != nullptr) {
     if (model && model->data() != builtin.data)
       model->set_data(builtin.data, builtin.size, builtin.type);
@@ -1767,6 +1771,8 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
     if (this->store_.medium() == ModelMedium::NONE && this->model_storage_ != ModelStorage::NONE)
       models["error"] = this->store_.error();
     models["busy"] = this->state_.load() != FlowState::IDLE;
+    models["total"] = this->store_.total();  // flash: shared by both models
+    models["compression"] = "deflate-raw";   // the page may upload compressed models (header version 2)
     for (int slot = 0; slot < 2; slot++) {
       JsonObject o = models[slot == 0 ? "digit" : "analog"].to<JsonObject>();
       o["capacity"] = this->store_.capacity(slot);
@@ -1780,8 +1786,9 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
       size_t size;
       if (this->store_.get(slot, nullptr, &size, &hdr)) {
         JsonObject u = o["uploaded"].to<JsonObject>();
-        u["name"] = hdr.name;
-        u["size"] = hdr.size;
+        u["name"] = model_name(hdr);
+        u["size"] = size;          // the model itself
+        u["stored"] = hdr.size;    // in the storage (compressed)
         u["crc32"] = hdr.crc32;
         u["type"] = model_type_to_string((ModelType) hdr.type);
         u["input_width"] = hdr.input_width;
