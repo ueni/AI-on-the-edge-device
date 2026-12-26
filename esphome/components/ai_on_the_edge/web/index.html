@@ -200,6 +200,8 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
 .space .dot { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; vertical-align:baseline; }
 .msg { font-size:13.5px; padding:8px 10px; border-radius:8px; background:var(--surface2); }
 .msg.err { background:var(--err-soft); color:var(--err); }
+.banner { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:12px; }
+.banner .spacer { flex:1; }
 .msg.warn { background:var(--warn-soft); color:var(--warn); }
 .kv .bad, .kv dd.bad { color:var(--err); font-weight:600; }
 .device input.key { width:100%; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:13px; }
@@ -232,6 +234,7 @@ hr.sep { border:0; border-top:1px solid var(--line); margin:12px 0; }
 </header>
 
 <main>
+  <div class="msg warn banner" id="modelBanner" hidden></div>
   <!-- ======================= Overview ======================= -->
   <section id="page-overview" class="overview">
     <div class="meters"><div class="meters" id="meterCards"></div><div class="card" id="diag" hidden></div></div>
@@ -1311,6 +1314,7 @@ async function poll() {
   try {
     S.status = await (await api("/status")).json();
     if (!S.cfg || S.markersMissing) reloadConfig();
+    renderModelBanner();
     const tc = S.status.heap && S.status.heap.temp_c;
     $("mcuTemp").hidden = tc == null; if (tc != null) $("mcuTemp").textContent = `${Math.round(tc)} °C`;
     const p = $("pill"), busy = S.status.busy;
@@ -1462,6 +1466,57 @@ async function resetModel(slot) {
   try { await api(`/model/${SLOT_KEY[slot]}/delete`, { json: {} }); toast(D.info.models[SLOT_KEY[slot]].builtin ? "The built-in model is used again" : "Model removed"); }
   catch (e) { toast(e.message, true); }
   setTimeout(loadDevice, 800);
+}
+// No valid model on the device (empty partition, damaged model, a firmware that cannot read the
+// stored ones): offer to install the recommended models of the catalog. The browser downloads them
+// from GitHub, checks and compresses them and uploads them as in Device > Models.
+const DEFAULT_MODELS = [0, 1].map((slot) => MODEL_CATALOG.find((c) => c[1] === slot)[0]);
+const MB = { busy: false, later: false, text: "" };
+function missingModels() {
+  const st = S.status, cfg = S.savedCfg;
+  if (!st || !st.models || !cfg || st.models_storage === "none") return [];
+  const uses = (k) => (cfg.numbers || []).some((n) => (n[k] || []).length);
+  return [0, 1].filter((slot) => !st.models[SLOT_KEY[slot]] && uses(slot ? "analogs" : "digits"));
+}
+function renderModelBanner() {
+  const b = $("modelBanner"), miss = missingModels();
+  b.hidden = MB.later || (!miss.length && !MB.busy && !MB.text);
+  if (b.hidden) return;
+  b.replaceChildren(
+    h("span", {}, MB.text || `No valid ${miss.map((s) => (s ? "dial" : "digit")).join(" and ")} model on the device: the meter cannot be read. Install the default model${miss.length > 1 ? "s" : ""} (${miss.map((s) => DEFAULT_MODELS[s].replace(".tflite", "")).join(", ")})?`),
+    h("span", { class: "spacer" }),
+    !MB.text && h("button", { class: "btn primary small", disabled: MB.busy, onclick: () => installDefaultModels(miss) }, MB.busy ? "Installing…" : "Install default models"),
+    !MB.busy && h("button", { class: "btn small ghost", onclick: () => { MB.later = true; MB.text = ""; renderModelBanner(); } }, MB.text ? "Close" : "Later"));
+}
+async function installDefaultModels(slots) {
+  MB.busy = true; MB.text = ""; renderModelBanner();
+  try {
+    for (const slot of slots) {
+      const file = DEFAULT_MODELS[slot];
+      let buf;
+      try {
+        const r = await fetch(MODEL_SOURCE + file);
+        if (!r.ok) throw new Error(r.status + " " + r.statusText);
+        buf = await r.arrayBuffer();
+      } catch (e) {
+        throw new Error(`Download of ${file} failed (${e.message}; no internet in access point mode?). Download it on a computer and load it in Device › Models.`);
+      }
+      const info = inspectModel(buf), body = modelUpload(buf, info, file, await deflateRaw(buf));
+      // a reading in progress refuses the upload: wait for it
+      for (let tries = 0; ; tries++) {
+        const r = await fetch(`${PREFIX}/model/${SLOT_KEY[slot]}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+        if (r.ok) break;
+        const msg = await r.text();
+        if (!/reading is in progress/.test(msg) || tries > 20) throw new Error(`Upload of ${file} failed: ${msg || r.statusText}`);
+        await new Promise((res) => setTimeout(res, 1500));
+      }
+      await new Promise((res) => setTimeout(res, 1500));   // the device takes it into use
+    }
+    toast("Default models installed. Reading the meter…");
+    api("/trigger", { json: {} }).catch(() => {});
+  } catch (e) { MB.text = e.message; }
+  MB.busy = false; renderModelBanner();
+  setTimeout(poll, 500);
 }
 function modelSlot(slot) {
   const m = D.info.models, o = m[SLOT_KEY[slot]], p = D.pick[slot], up = o.uploaded, bi = o.builtin;

@@ -50,8 +50,11 @@ The models live in the 512 kB `models` partition, not in the firmware: the two d
 take 369 kB, and without them the firmware fits compiled for speed (`-O2`). The factory image of
 a release and the VS Code task *USB: flash factory image with the default models* write them
 (`tools/models_image.py` builds the partition image). Other models are loaded in the web
-interface (*Device › Models*) without building the firmware again; a slot without a model shows
-a hint there, and a bar shows the space used (stored and uncompressed) of the partition.
+interface (*Device › Models*) without building the firmware again; a bar there shows the space
+used (stored and uncompressed) of the partition. When a model the meter needs is missing (empty
+partition, damaged model, or models a firmware cannot read), the page offers to install the
+default models: the browser downloads them from GitHub and uploads them (without internet, e.g.
+in access point mode, download them on a computer and load them in *Device › Models*).
 
 **Updating from a firmware with built-in models (1.0.x):** upload the models in *Device ›
 Models* first (the recommended ones are in the list), then update: the new firmware has none

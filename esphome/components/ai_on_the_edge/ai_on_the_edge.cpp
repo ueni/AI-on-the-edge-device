@@ -1639,6 +1639,7 @@ void AiOnTheEdge::update_status_json_() {
   }
 #endif
 
+  doc["models_storage"] = this->store_.medium_name();  // set once in setup()
   JsonObject models = doc["models"].to<JsonObject>();
   auto add_model = [&](const char *key, CnnModel *m) {
     if (m == nullptr)
