@@ -115,7 +115,7 @@ You get these entities:
 | Status, Processing time | what the device is doing, how long the last reading took |
 | Read meter now | button: reads the meter immediately |
 | Flash, Camera | the LED and the camera picture |
-| Firmware version | e.g. `v1.1.0+abc1234`, also in the device info |
+| Firmware version | e.g. `v1.2.0+abc1234`, also in the device info |
 
 **Meter type:** water, gas, electricity or heat? Choose it in *Device › Home Assistant › Meter type*
 (default: water meter, m³). Options: water (m³ or litres), gas (m³), electricity (kWh), heat (kWh or MWh),
@@ -160,7 +160,7 @@ host tests). *Release* publishes the firmware:
 
 * **Push to the branch `release`** (e.g. `git push origin ESPHome:release`): the next version of the
   series in [`esphome/VERSION`](esphome/VERSION) (`1.0` → `v1.0.0`, `v1.0.1`, …). For a new series
-  change `VERSION` (e.g. `1.1`).
+  change `VERSION` (e.g. `1.2`).
 * or push a tag `v*` (e.g. `git tag v2.0.0 && git push origin v2.0.0`), or run it by hand (*Actions ›
   Release*).
 

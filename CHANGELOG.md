@@ -1,9 +1,38 @@
 # Changelog
 
-## Unreleased
-- **Meter type for Home Assistant:** *Device › Home Assistant* sets water (m³ or litres), gas,
-  electricity, heat or other. It sets the device class, unit and icon, so gas and electricity
-  meters no longer show up as water meters (default stays water, m³).
+## v1.2.0
+
+**Meter types for Home Assistant, licenses and SBOM, clearer settings.**
+
+### Home Assistant
+- **Meter type:** *Device › Home Assistant* sets water (m³ or litres), gas, electricity, heat or
+  other. It sets the device class, unit and icon, so gas and electricity meters no longer show up
+  as water meters and land in the right place of the Energy dashboard (default stays water, m³).
+
+### Web interface
+- **Help for the camera settings:** a "?" next to each setting explains it in plain words.
+- **Live view keeps your camera settings:** after leaving the live view, the saved settings are
+  applied again (before, the live view's settings stayed until the next restart).
+- **Licenses & security** in *Device › Firmware*: licenses of the firmware and its components,
+  links to the SBOM and license texts of the running version, security updates, how to report a
+  vulnerability, disclaimer.
+- *Device › Models* links to the description of the models; the device page names the author and
+  the project this one is based on.
+
+### Alignment
+- Only **Standard** and **Off** remain. The old *High accuracy* and *Fast* modes are removed;
+  settings that still name them use Standard.
+
+### Licenses and security
+- **REUSE:** every file states its copyright and license. Own code is GPL-3.0-or-later; the parts
+  ported from AI-on-the-edge-device, its models and reference pictures keep its license.
+- **SBOM in every release:** SPDX and CycloneDX of the firmware with all components and versions,
+  including the web interface, the file licenses of the sources, and all license texts.
+- **Private vulnerability reporting** on GitHub, see `SECURITY.md`.
+
+### Documentation
+- README for hobbyists; speed given as speed-up against the original firmware (about 8 times
+  faster) instead of times that depend on the setup.
 
 ## v1.1.0
 
