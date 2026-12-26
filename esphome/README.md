@@ -1,6 +1,6 @@
-# AI-on-the-edge-device for ESPHome
+# ESPHome - AI Meter: technical details
 
-This directory contains a port of AI-on-the-edge-device to [ESPHome](https://esphome.io).
+This directory contains ESPHome - AI Meter, based on [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device), for [ESPHome](https://esphome.io).
 The meter is read with the same algorithms and TFLite models as the original firmware:
 alignment with two markers, cutting of the regions of interest (ROIs), digit and analog
 models, and the post-processing (previous value, rate checks, extended resolution, …).
@@ -369,6 +369,7 @@ then save. The boxes keep their coordinates when the camera resolution stays the
 | GET | `/setup/device` | Model storage and slots, WiFi state and networks nearby, network settings and current address, time (JSON) |
 | POST | `/setup/hostname` | `{"hostname": "..."}` (`""`: the name from the YAML); restarts the device |
 | POST | `/setup/api_key` | `{"key": "<base64, 32 bytes>"}`, `{"key": ""}` removes it |
+| POST | `/setup/meter_type` | `{"types": [n, ...]}` per meter: 0 = as in the YAML, else the n-th of `api.meter_types` in `/setup/device` (device class, unit, icon for Home Assistant); restarts the device |
 | POST | `/setup/performance` | `{"cpu_mhz": 0}` (default), `80`, `160` or `240` |
 | POST | `/setup/wifi` | `{"ssid", "password", "hidden", "min_auth": "wpa"/"wpa2"/"wpa3"}`; without `password` the stored one is kept (same network). Restarts the device |
 | POST | `/setup/model/digit`, `/setup/model/analog` | Upload a model: 64 byte header (`ModelHeader` in `model_store.h`) + `.tflite` |
