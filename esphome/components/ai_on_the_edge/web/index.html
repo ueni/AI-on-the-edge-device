@@ -149,7 +149,6 @@ textarea { width:100%; height:220px; font:12px/1.4 ui-monospace, monospace; }
 .ctl { display:flex; align-items:center; gap:6px; }
 .ctl input[type=range] { width:120px; }
 .ctl output { min-width:34px; text-align:right; font-variant-numeric:tabular-nums; font-size:13px; }
-.custom { font-size:11px; color:var(--accent); cursor:pointer; border:0; background:none; padding:0 2px; }
 .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:13px; }
 .kv dt { color:var(--muted); }
 .kv dd { margin:0; font-variant-numeric:tabular-nums; }
@@ -849,15 +848,25 @@ function camPanel() {
   if (!info.settings) return [h("div", { class: "card-head" }, h("h2", {}, "Camera")),
     h("p", { class: "muted small" }, "Camera settings need an esp32_camera. The simulated camera of the emulation has none.")];
   const c = S.cfg.camera || {};
-  const setv = (k, v) => edit(() => { S.cfg.camera = Object.assign(S.cfg.camera || {}, { [k]: v }); }, { render: false });
-  const unset = (k) => edit(() => { delete S.cfg.camera[k]; if (!Object.keys(S.cfg.camera).length) delete S.cfg.camera; });
+  // what the page shows: the stored settings, else the current state of the camera
+  const shown = (k) => c[k] !== undefined ? c[k] : k === "flash" ? info.flash_brightness ?? 50 : sensor[k] !== undefined ? +sensor[k] : k === "capture_delay" ? "" : 0;
+  // a change takes over all values as shown (Save stores and applies them, like every other setting)
+  const setv = (k, v) => edit(() => {
+    const all = {};
+    for (const [key, label, , , , , need] of CAM) {
+      if (!label || (need === "flash" && !info.flash)) continue;
+      const x = shown(key);
+      if (x !== "" && x !== undefined) all[key] = x;
+    }
+    S.cfg.camera = Object.assign(all, { [k]: v });
+  }, { render: false });
   const out = [h("div", { class: "card-head" }, h("h2", {}, "Camera"), h("span", { class: "spacer" }),
-      S.cfg.camera && h("button", { class: "btn small ghost", title: "Remove all camera settings; the YAML values apply again after a restart", onclick: () => edit(() => delete S.cfg.camera) }, "Use YAML values")),
-    h("p", { class: "muted small" }, "Settings marked “set” override the YAML. Save & read to see the effect on the next picture.")];
+      S.cfg.camera && h("button", { class: "btn small ghost", title: "Forget the settings made here; the values of the YAML apply again after a restart", onclick: () => edit(() => delete S.cfg.camera) }, "Reset to YAML values")),
+    h("p", { class: "muted small" }, "Save & read applies the settings to the next picture.")];
   for (const [k, label, kind, a, b, hint, need] of CAM) {
     if (!label) { out.push(h("div", { class: "group" }, k)); continue; }
     if (need === "flash" && !info.flash) continue;
-    const cur = c[k] !== undefined ? c[k] : k === "flash" ? info.flash_brightness ?? 50 : sensor[k] !== undefined ? +sensor[k] : k === "capture_delay" ? "" : 0;
+    const cur = shown(k);
     let ctl;
     if (kind === "bool") ctl = h("input", { type: "checkbox", checked: !!cur, onchange: (e) => { setv(k, e.target.checked); renderSetup(); } });
     else if (kind === "select") ctl = h("select", { onchange: (e) => { setv(k, +e.target.value); renderSetup(); } }, a.map((t, i) => h("option", { value: i, selected: i === cur }, t)));
@@ -867,10 +876,9 @@ function camPanel() {
       ctl = h("span", { class: "ctl" }, h("input", { type: "range", min: a, max: b, value: cur, oninput: (e) => (o.textContent = e.target.value), onchange: (e) => { setv(k, +e.target.value); renderSetup(); } }), o);
     }
     out.push(h("div", { class: "field" }, h("span", {}, label,
-      c[k] !== undefined && h("button", { class: "custom", title: "Remove this setting (back to the YAML value after a restart)", onclick: () => unset(k) }, "set ✕"),
       typeof hint === "string" && kind !== "select" && h("span", { class: "hint" }, hint === "%" || hint === "ms" ? "" : hint)), ctl));
   }
-  if (sensor.pid) out.push(h("p", { class: "muted small" }, `Sensor ID 0x${(+sensor.pid).toString(16)}. Unset values show the current sensor state.`));
+  if (sensor.pid) out.push(h("p", { class: "muted small" }, `Sensor ID 0x${(+sensor.pid).toString(16)}.`));
   return out;
 }
 
@@ -1041,7 +1049,7 @@ function roiPanel(kind) {
 }
 
 const HINTS = {
-  camera: "Camera settings take effect with the next picture: Save & read, then compare.",
+  camera: "Change the settings, then Save & read: the next picture is taken with them.",
   picture: "Straighten it here: the alignment then only corrects small movements. A changed rotation is applied on the device after saving.",
   markers: "Drag a box (max. 128×128) to cut the selected marker. Drag a marker to move it, its corner to resize.",
   digits: "Drag to add. Click to select, drag to move, corner to resize. <kbd>←↑→↓</kbd> move, <kbd>Shift</kbd>+arrows resize, <kbd>Alt</kbd> ×10, <kbd>Del</kbd> remove.",
