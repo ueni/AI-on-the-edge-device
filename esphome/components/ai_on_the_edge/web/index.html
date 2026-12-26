@@ -1756,11 +1756,41 @@ function hostnameFields() {
       h("button", { class: "btn ghost small", onclick: () => { H.name = null; renderDevice(); } }, "Discard"),
       h("span", { class: "hint muted small" }, "Home Assistant finds the device again under the new name; if not, add it again."))];
 }
+// Meter type per meter: device class, unit and icon of the value in Home Assistant (keys from the
+// firmware, sensor.py METER_TYPES). Home Assistant reads them when it connects: saving restarts.
+const METER_TYPE_LABELS = {
+  water_m3: "Water meter · m³", water_l: "Water meter · litres", gas_m3: "Gas meter · m³",
+  electricity_kwh: "Electricity meter · kWh", heat_kwh: "Heat meter · kWh", heat_mwh: "Heat meter · MWh",
+  other: "Other counter · no unit",
+};
+async function saveMeterTypes() {
+  try { await api("/meter_type", { json: { types: H.types } }); H.types = null; waitRestart("Meter type stored. The device restarts…"); }
+  catch (e) { toast(e.message, true); }
+}
+function meterTypeFields(a) {
+  if (!a.meters || !a.meters.length || !a.meter_types) return null;
+  const stored = a.meters.map((m) => m.type);
+  if (!H.types || H.types.length !== stored.length) H.types = stored.slice();
+  const changed = H.types.some((t, i) => t !== stored[i]);
+  return [
+    h("div", { class: "group" }, "Meter type"),
+    a.meters.map((m, i) => field(a.meters.length > 1 ? `Meter “${m.name}”` : "Meter",
+      "What Home Assistant shows: device class, unit and icon of the value (Energy dashboard).",
+      h("select", { onchange: (e) => { H.types[i] = +e.target.value; renderDevice(); } },
+        h("option", { value: 0, selected: H.types[i] === 0 }, `As in the firmware (${m.yaml || "YAML"})`),
+        a.meter_types.map((k, j) => h("option", { value: j + 1, selected: H.types[i] === j + 1 }, METER_TYPE_LABELS[k] || k))))),
+    changed && h("div", { class: "row" },
+      h("button", { class: "btn primary small", onclick: saveMeterTypes }, "Save & restart"),
+      h("button", { class: "btn ghost small", onclick: () => { H.types = stored.slice(); renderDevice(); } }, "Discard"),
+      h("span", { class: "hint muted small" }, "Home Assistant takes the new type when the device is back. A new unit starts new long-term statistics.")),
+  ];
+}
 function renderHa() {
   const a = D.info.api, wi = D.info.wifi, host = wi ? wi.hostname : null;
   return [
     h("div", { class: "card-head" }, h("h2", {}, "Home Assistant"), h("span", { class: "spacer" }),
       h("span", { class: "badge " + (a.has_key ? "ok" : "warn") }, a.has_key ? "encrypted" : "no key")),
+    meterTypeFields(a),
     h("div", { class: "group" }, "Encryption key (API)"),
     !a.settable ? h("div", { class: "msg" }, a.from_yaml ? "The key is fixed in the YAML (api: encryption: key). Remove it there to manage the key here."
       : "Encryption is not enabled in the firmware (api: encryption: {}).") : [
@@ -1923,7 +1953,7 @@ const SUMMARY = {
   devWifi: () => { const w = D.info.wifi; return w.connected ? `${w.ssid} · ${signal(w.rssi)[1]}` : w.mode === "access_point" ? `access point ${w.ap_ssid}` : "connecting…"; },
   devNetwork: () => [D.info.wifi && D.info.wifi.hostname, D.info.network.current.ip].filter(Boolean).join(" · "),
   devFw: () => (U.avail && newer(U.avail.version, (D.info.firmware || {}).version) ? `update ${U.avail.version} available` : ""),
-  devHa: () => "",
+  devHa: () => { const a = D.info.api || {}; return (a.meters || []).map((m) => m.type ? METER_TYPE_LABELS[a.meter_types[m.type - 1]] || "" : m.yaml).join(", "); },
   devModels: () => ["digit", "analog"].map((k) => { const m = D.info.models[k] || {}; return m.uploaded && m.active === "uploaded" ? m.uploaded.name : m.builtin ? m.builtin.name : "—"; }).join(" · "),
   devPerf: () => "",
 };

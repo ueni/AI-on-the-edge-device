@@ -96,6 +96,48 @@ static bool nvs_read_blob(const char *key, std::vector<uint8_t> &out) {
   return ok;
 }
 
+std::string MeterNumber::yaml_type() const { return this->yaml_type_; }
+
+void MeterNumber::apply_type(const MeterType &t) {
+#ifdef USE_SENSOR
+  if (this->value_sensor_ != nullptr) {
+    this->value_sensor_->set_entity_strings(t.device_class, t.unit, t.icon);
+    this->value_sensor_->set_state_class(sensor::STATE_CLASS_TOTAL_INCREASING);
+  }
+  // rate and change are measurements: no device class of a meter (Home Assistant allows water,
+  // gas and energy only as totals)
+  if (this->rate_sensor_ != nullptr)
+    this->rate_sensor_->set_entity_strings(0, t.rate_unit, MeterSensor::KEEP);
+  if (this->change_sensor_ != nullptr)
+    this->change_sensor_->set_entity_strings(0, t.unit, MeterSensor::KEEP);
+#endif
+}
+
+void AiOnTheEdge::load_meter_types_() {
+  this->meter_type_sel_.assign(this->numbers_.size(), 0);
+  for (auto *n : this->numbers_) {
+#ifdef USE_SENSOR
+    if (n->value_sensor_ != nullptr) {
+      char buf[MAX_DEVICE_CLASS_LENGTH];
+      const char *dc = n->value_sensor_->get_device_class_to(buf);
+      const std::string unit = n->value_sensor_->get_unit_of_measurement_ref().str();
+      n->yaml_type_ = std::string(*dc ? dc : "no device class") + (unit.empty() ? "" : " · " + unit);
+    }
+#endif
+  }
+  std::vector<uint8_t> sel;
+  if (!nvs_read_blob("mtypes", sel))
+    return;
+  for (size_t i = 0; i < sel.size() && i < this->numbers_.size(); i++) {
+    if (sel[i] == 0 || sel[i] > this->meter_types_.size())
+      continue;
+    this->meter_type_sel_[i] = sel[i];
+    const MeterType &t = this->meter_types_[sel[i] - 1];
+    this->numbers_[i]->apply_type(t);
+    ESP_LOGI(TAG, "Meter '%s': type %s", this->numbers_[i]->get_name().c_str(), t.key);
+  }
+}
+
 bool AiOnTheEdge::store_blob_(const char *key, const void *data, size_t len) {
   nvs_handle_t handle;
   esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
@@ -721,6 +763,7 @@ void AiOnTheEdge::setup() {
   this->load_marker_(1);
   for (uint32_t i = 0; i < this->numbers_.size(); i++)
     this->numbers_[i]->load_previous_value(i, this->max_age_s_);
+  this->load_meter_types_();
 
   this->camera_->add_listener(this);
 #if defined(AIOTE_ESP32_CAMERA) && defined(AIOTE_FLASH_LIGHT)
@@ -1818,6 +1861,17 @@ void AiOnTheEdge::send_device_info_(AsyncWebServerRequest *request) {
   }
   {
     JsonObject api = doc["api"].to<JsonObject>();
+    // meter types for Home Assistant (POST /meter_type); a change takes effect after a restart
+    JsonArray types = api["meter_types"].to<JsonArray>();
+    for (const auto &t : this->meter_types_)
+      types.add(t.key);
+    JsonArray meters = api["meters"].to<JsonArray>();
+    for (size_t i = 0; i < this->numbers_.size(); i++) {
+      JsonObject m = meters.add<JsonObject>();
+      m["name"] = this->numbers_[i]->get_name();
+      m["type"] = i < this->meter_type_sel_.size() ? this->meter_type_sel_[i] : 0;
+      m["yaml"] = this->numbers_[i]->yaml_type();
+    }
 #ifdef USE_API_NOISE
     // Unprovisioned devices use the well-known all-zeros key: that is no key
     bool has_key = false;
@@ -2123,6 +2177,29 @@ void AiOnTheEdge::handleRequest(AsyncWebServerRequest *request) {
     }
     request->send(200, "application/json", "{\"ok\":true,\"restart\":true}");
 #endif
+  } else if (strcmp(route, "/meter_type") == 0) {
+    // {"types": [n, ...]}: per meter 0 = as in the YAML, else the n-th of meter_types; restarts
+    JsonDocument doc = json::parse_json(body.data(), body.size());
+    JsonArray arr = doc["types"].as<JsonArray>();
+    if (doc.isNull() || arr.isNull() || arr.size() != this->numbers_.size()) {
+      request->send(400, "text/plain", "Expected {\"types\": [<type per meter>]}");
+      return;
+    }
+    std::vector<uint8_t> sel;
+    for (JsonVariant v : arr) {
+      const int n = v.as<int>();
+      if (!v.is<int>() || n < 0 || n > (int) this->meter_types_.size()) {
+        request->send(400, "text/plain", "Unknown meter type");
+        return;
+      }
+      sel.push_back(n);
+    }
+    if (!this->store_blob_("mtypes", sel.data(), sel.size())) {
+      request->send(500, "text/plain", "Could not store the meter types");
+      return;
+    }
+    request->send(200, "application/json", "{\"ok\":true,\"restart\":true}");
+    this->restart_pending_ = true;
   } else if (strcmp(route, "/performance") == 0) {
     JsonDocument doc = json::parse_json(body.data(), body.size());
     std::string error;
