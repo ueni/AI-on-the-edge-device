@@ -10,28 +10,64 @@ the post-processing (previous value, rate checks, extended resolution, …). Eve
 interface on the device; Home Assistant gets the values over the ESPHome API.
 
 <p align="center">
-  <img src="esphome/docs/images/overview.jpg" width="700" alt="Web interface: overview of a water meter">
+  <img src="esphome/docs/images/setup.gif" width="760" alt="The setup in the web interface: picture, markers, drawing a digit box, dials, reading, save">
 </p>
+
+## What this version does better
+
+Compared with the original firmware it was forked from:
+
+| | Original firmware | This version |
+|---|---|---|
+| **SD card** | needed: settings, WiFi, web pages and models live on it | **not needed**: settings in flash (NVS), web interface and models in the firmware's flash |
+| **First setup** | write `wlan.ini` on the SD card | connect to the WiFi `ai-meter-<mac>`, choose your network in the browser |
+| **Home Assistant** | MQTT broker and discovery | native ESPHome integration: found automatically, encrypted, no broker |
+| **Reading speed** (5 digits, 1 dial, ESP32-CAM) | – | **about 3 s** for a reading, using both cores, with the same results bit for bit |
+| **Setup** | many pages and settings | guided in 6 steps; boxes drawn with the mouse, the result of every box right on the picture, undo |
+| **Markers** | pixel difference: easily lost when the light changes | normalized cross-correlation: found also in a brighter or darker picture; the browser rates a marker before you use it |
+| **Models** | copied to the SD card | chosen in the browser, checked and compressed there and uploaded; the default models installed with one click if none is there |
+| **Updates** | upload a file | from the GitHub releases in the browser, also automatically; a crashing update is rolled back by itself |
+| **Adjusting the camera** | single pictures | live picture with the flash brightness, camera settings applied with *Save & read* |
+| **Web interface** | classic pages | modern, works on phones, dark mode; expert mode for camera, model inputs and diagnostics |
+| **Development** | – | emulation in QEMU, host tests and a build check on every pull request, VS Code tasks |
+
+The reading itself (alignment, cutting of the digits and dials, the CNN models and the
+post-processing) is the same as in the original and uses its models. Not included: MQTT, InfluxDB,
+webhooks, GPIO handling, the SD card for settings and the old web interface.
 
 ## Features
 
 * Guided setup in the browser: rotation, alignment markers, digit and dial boxes, post-processing, backup
   (also import of a `config.ini` of the original firmware)
 * WiFi setup over the access point `ai-meter-<mac>`, network and time settings, host name and the
-  Home Assistant encryption key in the web interface
-* Live picture for adjusting the camera (fast, low resolution, flash switchable), firmware updates from
-  the releases in the browser, dark mode, works on phones
-* Other models uploaded from the browser (checked there before the upload), stored in flash or on the SD card
-* Expert mode: camera settings, model inputs, diagnostics (memory, stacks, reason of the last restart)
-* Emulation in QEMU, VS Code tasks for building, flashing (USB port found automatically) and JTAG debugging
+  Home Assistant encryption key in the web interface; the access point comes back when the network is
+  not reachable
+* Live picture for adjusting the camera (fast, low resolution, flash brightness adjustable), firmware
+  updates from the releases in the browser, dark mode, works on phones
+* Other models uploaded from the browser (checked and compressed there), stored in flash (or on an SD
+  card, if you like)
+* Expert mode: camera settings, model inputs, diagnostics (time per step, memory, stacks, reason of the
+  last restart)
 
 <p align="center">
-  <img src="esphome/docs/images/setup-digits.jpg" width="345" alt="Setup: digits"> <img src="esphome/docs/images/device.jpg" width="345" alt="Device page">
+  <img src="esphome/docs/images/overview.jpg" width="345" alt="Overview of a water meter"> <img src="esphome/docs/images/device.jpg" width="345" alt="Device page with the models">
 </p>
+<p align="center">
+  <img src="esphome/docs/images/expert-diagnostics.jpg" width="345" alt="Expert mode: diagnostics"> <img src="esphome/docs/images/expert-camera.jpg" width="345" alt="Expert mode: camera settings">
+</p>
+
+## No SD card needed
+
+Everything lives in the 4 MB flash of the ESP32-CAM: the firmware with the web interface, the
+settings (NVS; they survive firmware updates) and the two models (a partition of their own,
+compressed). The first flash includes the default models. So the card slot can stay empty, and an
+SD card cannot wear out or come loose. If you want, the models can still be stored on an SD card
+(`model_storage: sd_card` in the YAML).
 
 ## Getting started
 
-**Hardware:** ESP32-CAM (AI-Thinker, 4 MB PSRAM), e.g. with the ESP32-CAM-MB USB board; a stable 5 V supply.
+**Hardware:** ESP32-CAM (AI-Thinker, 4 MB PSRAM), e.g. with the ESP32-CAM-MB USB board; a stable 5 V
+supply. No SD card.
 
 **Firmware:** download `ai-on-the-edge-esphome-<version>.factory.bin` from the [releases](../../releases) and write it at address
 0 (e.g. [ESPHome Web](https://web.esphome.io) or `esptool write-flash 0x0 <file>`), or build
@@ -39,11 +75,49 @@ it yourself (below).
 
 **Setup:**
 
-1. Connect to the WiFi `ai-meter-<mac>`; the setup page opens (otherwise `http://192.168.4.1/aiote`).
+1. Connect to the WiFi `ai-meter-<mac>`; the setup page opens (otherwise `http://192.168.4.1/setup`).
    Choose your network and save: the device restarts and joins it.
-2. Open `http://ai-meter-<mac>.local/aiote` and follow *Setup*.
-3. *Device › Home Assistant*: generate an encryption key, store it on the device and add the device in
-   Home Assistant (*Settings › Devices & services › ESPHome*) with this key.
+2. Open `http://ai-meter-<mac>.local/setup` and follow *Setup* (picture, markers, digits, dials,
+   reading). *Save & read* stores it and reads the meter.
+3. Connect it to Home Assistant (below).
+
+## Home Assistant
+
+The device speaks the native ESPHome API, so Home Assistant finds it by itself; no MQTT broker,
+no YAML in Home Assistant.
+
+1. In the web interface: *Device › Home Assistant* › *Generate key*, *Copy*, *Store on device*.
+2. In Home Assistant: *Settings › Devices & services*. The device shows up as *discovered*
+   (ESPHome); otherwise *Add integration › ESPHome* with the host `ai-meter-<mac>.local`. Enter the key.
+
+You get these entities:
+
+| Entity | |
+|---|---|
+| **Value** | the meter reading (m³, device class *water*, *total increasing*): ready for the **Energy dashboard** (*Settings › Dashboards › Energy › Water consumption*) |
+| Rate | consumption per minute |
+| Raw value, Error | what the models read, and why a reading was rejected |
+| Status, Processing time | what the device is doing, how long the last reading took |
+| Read meter now | button: reads the meter immediately |
+| Flash, Camera | the LED and the camera picture |
+| Firmware version | e.g. `v1.1.0+abc1234`, also in the device info |
+
+For a gas or electricity meter, change the unit and device class of *Value* in the YAML (e.g.
+`device_class: gas`). Example automation, a notification on a leak:
+
+```yaml
+automation:
+  - alias: Water running for an hour
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.ai_meter_rate
+        above: 0
+        for: "01:00:00"
+    actions:
+      - action: notify.notify
+        data:
+          message: "Water has been running for an hour ({{ states('sensor.ai_meter_rate') }} m³/min)"
+```
 
 ## Build it yourself
 

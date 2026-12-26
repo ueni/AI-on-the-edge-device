@@ -7,10 +7,10 @@ models, and the post-processing (previous value, rate checks, extended resolutio
 
 Only Home Assistant (ESPHome native API) and a web interface for configuration are
 supported. MQTT, InfluxDB, webhooks, GPIO handling and the old web UI are not part of the
-port; the SD card can only hold uploaded models. ESPHome provides WiFi, OTA, logging, time
+port. No SD card is needed (it can optionally hold uploaded models). ESPHome provides WiFi, OTA, logging, time
 (SNTP) and the Home Assistant entities.
 
-![Overview](docs/images/overview.jpg)
+<p align="center"><img src="docs/images/setup.gif" width="760" alt="The setup in the web interface"></p>
 
 ## Layout
 
@@ -22,7 +22,7 @@ port; the SD card can only hold uploaded models. ESPHome provides WiFi, OTA, log
 | `sim/` | Emulation in Espressif QEMU (see below) |
 | `ai-on-the-edge-esp32cam.yaml` | Example configuration for the ESP32-CAM (AI-Thinker) |
 | `partitions-4mb-models.csv` | Partition table with a `models` partition for uploaded models |
-| `docs/images/`, `docs/screenshots.mjs` | Screenshots of the web interface, and the script that takes them in the emulation |
+| `docs/images/`, `docs/screenshots.mjs`, `docs/setup-gif.mjs` | Screenshots (dark theme) and the setup GIF of the web interface, and the scripts that take them in the emulation |
 | `models/` | Default TFLite models (from `sd-card/config` of the original firmware), written to the `models` partition by the first flash |
 | `tests/` | Host unit tests (no hardware needed) |
 | `tools/serial-port.sh` | Finds the USB serial port of the board (used by the VS Code tasks) |
@@ -479,8 +479,11 @@ flash that build before debugging. USB devices must be passed into the container
 
 ## Differences to the original firmware
 
-* The settings come from the web interface (NVS) instead of `config.ini`; the models are built
-  into the firmware or uploaded in the web interface (flash partition or SD card).
+* No SD card needed: the settings come from the web interface (NVS) instead of `config.ini`, the
+  web interface is part of the firmware, and the models are stored compressed in a flash partition
+  (uploaded in the web interface; the SD card is optional for them).
+* Home Assistant gets the values over the native ESPHome API (encrypted, found automatically)
+  instead of MQTT.
 * WiFi is set up in the web interface over the access point `ai-meter-<mac>` instead of
   `wlan.ini` on the SD card.
 * Uncovered image areas after rotation are black (as in upstream fix #4169).

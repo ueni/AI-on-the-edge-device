@@ -1,8 +1,11 @@
-// Screenshots of the web interface for esphome/README.md (light theme, 1280 px wide, plus a phone).
+// Screenshots of the web interface for esphome/README.md (dark theme, 1280 px wide, plus a phone).
 //
 //   cd esphome/sim && ./run-qemu.sh                      # the emulation, web interface on :8080
 //   node esphome/docs/screenshots.mjs <chrome> http://localhost:8080/setup /tmp/shots
+//   node esphome/docs/screenshots.mjs <chrome> http://<device>/setup /tmp/shots   # or a real device
 //
+// Only reads and navigates, nothing is saved. THEME=light for the light theme. The WiFi name and the
+// MAC part of the host name are replaced in the pictures.
 // <chrome>: a Chrome/Chromium binary (e.g. chrome-headless-shell). Needs Node 22 (built-in WebSocket).
 // The camera panel needs an esp32_camera: for its screenshot the status is completed with the
 // sensor state of an ESP32-CAM (OV2640), as the emulation has no camera sensor.
@@ -50,16 +53,25 @@ async function shot(name, clipToContent = true) {
 }
 
 await cdp("Page.enable"); await cdp("Runtime.enable");
-await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: process.env.THEME || "dark" }] });
 await size(1280, 800);
 // Camera status of an ESP32-CAM (OV2640): the emulation has no esp32_camera, the panel needs one
 await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
   localStorage.setItem("aiote.expert", "0");
+  localStorage.setItem("aiote.devOpen", '["devModels"]');   // the device page with the models open
+  localStorage.setItem("aiote.theme", ${JSON.stringify(process.env.THEME || "dark")});
+  localStorage.setItem("aiote.updChecked", String(Date.now()));   // no update notice in the pictures
+  localStorage.removeItem("aiote.updAvail");
   const realFetch = window.fetch;
+  const mask = (t) => t.replace(/"ssid":"[^"]*"/g, '"ssid":"MyWiFi"').replace(/ai-meter-[0-9a-f]{6}/g, "ai-meter-a1b2c3");
   window.fetch = async (u, o) => {
+    if (String(u).includes("githubusercontent.com")) return new Response("", { status: 404 });  // no update notice
     const r = await realFetch(u, o);
-    if (!String(u).endsWith("/status") || !window.__fakeCamera) return r;
-    const d = await r.json();
+    if (!["/status", "/device", "/config"].some((e) => String(u).endsWith(e)) || !r.ok) return r;
+    const text = mask(await r.text());
+    const d = JSON.parse(text);
+    if (!String(u).endsWith("/status") || !window.__fakeCamera || (d.camera && d.camera.sensor))
+      return new Response(text, { status: 200, headers: { "Content-Type": "application/json" } });
     d.camera = { settings: true, flash: true, flash_brightness: 50, sensor: { pid: 0x26, brightness: 0, contrast: 0, saturation: 0,
       sharpness: 0, denoise: 0, special_effect: 0, wb_mode: 0, awb: 1, awb_gain: 1, aec: 1, aec2: 0, ae_level: 0, aec_value: 300,
       agc: 1, agc_gain: 0, gain_ceiling: 0, bpc: 0, wpc: 1, raw_gma: 1, lenc: 1, hmirror: 0, vflip: 0, dcw: 1, jpeg_quality: 10 } };
