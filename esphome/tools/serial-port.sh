@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Finds the USB serial port of the ESP32 (ESP32-CAM-MB, USB-UART adapter, ESP32 with native USB) and
 # prints it, for the flash/log tasks:   esphome run ... --device "$(tools/serial-port.sh)"
 #

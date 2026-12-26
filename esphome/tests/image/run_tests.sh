@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Host tests of the image pipeline (alignment, rotation, resize). Needs python3 with Pillow.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

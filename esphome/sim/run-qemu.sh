@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Build the emulation firmware and run it in Espressif QEMU.
 #
 #   ./run-qemu.sh            build (if needed) and run; web interface: http://localhost:8080/setup

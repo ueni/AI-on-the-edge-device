@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Host unit tests for the readout / post-processing logic of the ESPHome component.
 # The post-processing tests of the original firmware (upstream/, from code/test of
 # jomjol/AI-on-the-edge-device) are compiled unchanged against a small shim.

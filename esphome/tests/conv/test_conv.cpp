@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Host test of the convolution kernel (conv.cpp) against a direct implementation of the TFLite
 // reference (reference_integer_ops::ConvPerChannel): random shapes, strides, paddings and offsets.
 #include "conv.h"

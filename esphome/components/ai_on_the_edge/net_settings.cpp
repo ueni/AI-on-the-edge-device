@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifdef USE_ESP32
 
 #include "net_settings.h"

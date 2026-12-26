@@ -1,3 +1,9 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 // WiFi setup from the web interface: network (SSID, password, hidden, minimum encryption) and the

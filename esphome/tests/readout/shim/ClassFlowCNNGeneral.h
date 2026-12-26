@@ -1,3 +1,9 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 // Shim: maps the original ClassFlowCNNGeneral test API onto the ESPHome port.
 #include "readout.h"

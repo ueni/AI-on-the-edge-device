@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # AI-on-the-edge-device as ESPHome firmware for the ESP32-CAM (AI-Thinker).
 #
 # Build:   esphome run ai-on-the-edge-esp32cam.yaml

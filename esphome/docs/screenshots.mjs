@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Screenshots of the web interface for esphome/README.md (dark theme, 1280 px wide, plus a phone).
 //
 //   cd esphome/sim && ./run-qemu.sh                      # the emulation, web interface on :8080

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+// SPDX-FileCopyrightText: jomjol and the contributors of AI-on-the-edge-device <https://github.com/jomjol/AI-on-the-edge-device>
+//
+// SPDX-License-Identifier: LicenseRef-AI-on-the-edge-Dual-Use
+
 #include "readout.h"
 
 #include <cmath>

@@ -1,3 +1,9 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 // The last log lines in PSRAM, served at /setup/log: the log without a serial cable (the API needs

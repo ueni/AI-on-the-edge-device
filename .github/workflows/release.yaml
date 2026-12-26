@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Release build: publishes the firmware as a GitHub release and as the OTA update of the web interface.
 #
 # - push to the branch "release" (e.g. git push origin ESPHome:release): version v<VERSION>.<n>, with
@@ -107,11 +111,22 @@ jobs:
         working-directory: esphome
         run: esphome -s version "$VERSION" compile ai-on-the-edge-esp32cam.yaml
 
+      # SBOM of the firmware (SPDX and CycloneDX, from the ESP-IDF build), file licenses of the
+      # sources (REUSE) and the license texts of all components
+      - name: SBOM and licenses
+        run: |
+          pip install esp-idf-sbom reuse
+          mkdir -p dist
+          python3 esphome/tools/sbom.py .build/ai-meter "$TAG" "dist/ai-meter-${TAG}.sbom"
+          mv "dist/ai-meter-${TAG}.sbom.licenses.txt" "dist/ai-meter-${TAG}.licenses.txt"
+          reuse lint
+          reuse spdx -o "dist/ai-meter-${TAG}.source.spdx"
+
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir dist
+          mkdir -p dist
           # factory image with the default models in the "models" partition (not in the firmware)
           python3 esphome/tools/models_image.py .build/models.bin \
             esphome/models/dig-cont_0900_s3_q.tflite esphome/models/ana-cont_1500_s2_q.tflite
@@ -120,9 +135,9 @@ jobs:
           mv .build/factory-models.bin .build/ai-meter/build/firmware.factory.bin  # also for the mirror
           cp .build/ai-meter/build/firmware.factory.bin "dist/ai-meter-${TAG}.factory.bin"
           cp .build/ai-meter/build/firmware.ota.bin "dist/ai-meter-${TAG}.ota.bin"
-          (cd dist && sha256sum *.bin > SHA256SUMS)
+          (cd dist && sha256sum ai-meter-* > SHA256SUMS)
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
-            --notes "Firmware version $VERSION. First flash: *.factory.bin at address 0 (USB, e.g. https://web.esphome.io); it includes the default models. Updates: Device > Firmware in the web interface (or *.ota.bin with ESPHome OTA). Setup: connect to the WiFi ai-meter-<mac>."
+            --notes "Firmware version $VERSION. First flash: *.factory.bin at address 0 (USB, e.g. https://web.esphome.io); it includes the default models. Updates: Device > Firmware in the web interface (or *.ota.bin with ESPHome OTA). Setup: connect to the WiFi ai-meter-<mac>. SBOM: *.sbom.spdx / *.sbom.cdx.json (firmware), *.source.spdx (sources); license texts: *.licenses.txt."
 
       # GitHub serves release files without CORS headers, so the web interface cannot download them.
       # The branch "firmware" holds the latest release (raw.githubusercontent.com allows CORS) with a

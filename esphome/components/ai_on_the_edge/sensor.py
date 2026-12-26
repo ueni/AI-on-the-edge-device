@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Nico Ueberfeldt
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
