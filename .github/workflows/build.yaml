@@ -5,12 +5,16 @@
 # Host tests, configuration, firmware and emulation build. Runs once per change: for pushes to the
 # main branch, and for pull requests (other branches build through their pull request, or by hand:
 # Actions > Build > Run workflow). Releases: release.yaml.
+# Skipped when only documentation changed (Markdown, esphome/docs/). A release of such a commit
+# runs the host tests itself.
 name: Build
 
 on:
   push:
     branches: [ESPHome]
+    paths-ignore: ["**.md", "esphome/docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "esphome/docs/**"]
   workflow_dispatch:
 
 # a newer push to the same branch or pull request replaces a running build
