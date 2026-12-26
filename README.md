@@ -1,39 +1,53 @@
-<h1 align="center">AI on the Edge Device for ESPHome</h1>
+<h1 align="center">ESPHome - AI Meter</h1>
 
-<p align="center">Reads water, gas and electricity meters with an ESP32-CAM and sends the value to Home Assistant.</p>
+<p align="center">Reads your water, gas or electricity meter with a small camera and sends the value to Home Assistant.</p>
 
-This is a port of [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device) by jomjol
-and [its contributors](https://github.com/jomjol/AI-on-the-edge-device/graphs/contributors) to
-[ESPHome](https://esphome.io). The meter is read with the same algorithms and TFLite models as the
-original firmware: alignment with two markers, cutting of the digit and dial regions, the CNN models and
-the post-processing (previous value, rate checks, extended resolution, …). Everything is set up in a web
-interface on the device; Home Assistant gets the values over the ESPHome API.
+An ESP32-CAM (a camera board for about 10 €) hangs in front of your meter, takes a picture every few
+minutes, reads the digits and dials with a small neural network right on the board, and reports the
+value to Home Assistant. No cloud, no SD card, no soldering.
+
+ESPHome - AI Meter builds on [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device)
+by jomjol and [its contributors](https://github.com/jomjol/AI-on-the-edge-device/graphs/contributors):
+the proven reading (alignment, digit and dial recognition, plausibility checks) and its trained
+models. On top of that, this version concentrates on three things:
+
+* **Performance:** a reading takes about 3 seconds instead of half a minute. Both processor cores
+  work on it, and the results are exactly the same as before.
+* **Stability:** the WiFi stays stable while the camera works. A failed update rolls back by itself.
+  If the network is gone, the device opens its own access point so you can always reach it.
+* **Ease of use with Home Assistant:** the device runs on [ESPHome](https://esphome.io). Home
+  Assistant finds it by itself through the ESPHome integration: encrypted, no MQTT broker, no YAML
+  in Home Assistant, ready for the Energy dashboard.
+
+Everything lives in the board's own memory: settings, web interface and models. **No SD card
+needed.** The whole setup happens in the browser, also on your phone.
 
 <p align="center">
   <img src="esphome/docs/images/setup.gif" width="760" alt="The setup in the web interface: picture, markers, drawing a digit box, dials, reading, save">
 </p>
 
-## What this version does better
+## Why you'll like it
 
-Compared with the original firmware it was forked from:
+* **No SD card:** flash the firmware once, done. Nothing that can wear out or come loose.
+* **Set up in minutes:** connect your phone to the WiFi `ai-meter-…`, choose your home network,
+  then follow six guided steps. Draw a box around each digit with the mouse or your finger, and you
+  see right away what the device reads.
+* **Home Assistant without fuss:** the device shows up by itself. Choose water, gas, electricity
+  or heat, and it lands in the right place of the Energy dashboard.
+* **Fast:** a reading takes about 3 seconds, so the meter can be read as often as every 30 seconds,
+  with the flash on only briefly.
+* **Reliable markers:** the picture is aligned with two reference points. They're found even
+  when the light changes, and the page tells you whether a point is a good choice.
+* **Models with one click:** the recommended models come with the firmware. Others can be chosen in
+  the browser; if one is ever missing, one click installs the defaults.
+* **Updates in the browser:** new versions from GitHub with one click, or automatically. If an
+  update fails, the device goes back to the previous version by itself.
+* **Easy camera adjustment:** a live picture with adjustable flash helps to mount and focus the camera.
+* **Modern web interface:** works on phones, dark mode, and an expert mode for those who want to
+  dig deeper (camera settings, what the models see, diagnostics).
 
-| | Original firmware | This version |
-|---|---|---|
-| **SD card** | needed: settings, WiFi, web pages and models live on it | **not needed**: settings in flash (NVS), web interface and models in the firmware's flash |
-| **First setup** | write `wlan.ini` on the SD card | connect to the WiFi `ai-meter-<mac>`, choose your network in the browser |
-| **Home Assistant** | MQTT broker and discovery | native ESPHome integration: found automatically, encrypted, no broker |
-| **Reading speed** (5 digits, 1 dial, ESP32-CAM) | – | **about 3 s** for a reading, using both cores, with the same results bit for bit |
-| **Setup** | many pages and settings | guided in 6 steps; boxes drawn with the mouse, the result of every box right on the picture, undo |
-| **Markers** | pixel difference: easily lost when the light changes | normalized cross-correlation: found also in a brighter or darker picture; the browser rates a marker before you use it |
-| **Models** | copied to the SD card | chosen in the browser, checked and compressed there and uploaded; the default models installed with one click if none is there |
-| **Updates** | upload a file | from the GitHub releases in the browser, also automatically; a crashing update is rolled back by itself |
-| **Adjusting the camera** | single pictures | live picture with the flash brightness, camera settings applied with *Save & read* |
-| **Web interface** | classic pages | modern, works on phones, dark mode; expert mode for camera, model inputs and diagnostics |
-| **Development** | – | emulation in QEMU, host tests and a build check on every pull request, VS Code tasks |
-
-The reading itself (alignment, cutting of the digits and dials, the CNN models and the
-post-processing) is the same as in the original and uses its models. Not included: MQTT, InfluxDB,
-webhooks, GPIO handling, the SD card for settings and the old web interface.
+Compared with the original firmware, some extras are not included: MQTT, InfluxDB, webhooks and
+GPIO control. If you need those, the original is the right choice.
 
 ## Features
 
