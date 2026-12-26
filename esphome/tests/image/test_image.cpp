@@ -65,14 +65,12 @@ int main(int argc, char **argv) {
   m1.target_y = 138;
 
   // the markers are found at their position in the reference picture
-  for (auto algo : {AlignmentAlgorithm::DEFAULT, AlignmentAlgorithm::HIGH_ACCURACY}) {
-    find_template(reference, m0, 20, 20, algo);
-    find_template(reference, m1, 20, 20, algo);
-    CHECK(std::abs(m0.found_x - 119) <= 1 && std::abs(m0.found_y - 273) <= 1, "marker0 found at %d,%d", m0.found_x,
-          m0.found_y);
-    CHECK(std::abs(m1.found_x - 456) <= 1 && std::abs(m1.found_y - 138) <= 1, "marker1 found at %d,%d", m1.found_x,
-          m1.found_y);
-  }
+  find_template(reference, m0, 20, 20);
+  find_template(reference, m1, 20, 20);
+  CHECK(std::abs(m0.found_x - 119) <= 1 && std::abs(m0.found_y - 273) <= 1, "marker0 found at %d,%d", m0.found_x,
+        m0.found_y);
+  CHECK(std::abs(m1.found_x - 456) <= 1 && std::abs(m1.found_y - 138) <= 1, "marker1 found at %d,%d", m1.found_x,
+        m1.found_y);
 
   // a darker picture with less contrast (other exposure, night) than the one the markers were cut
   // from: the markers are still found at their position (the pixel difference of the original
@@ -82,24 +80,22 @@ int main(int argc, char **argv) {
     dark.copy_from(reference);
     for (size_t i = 0; i < dark.size(); i++)
       dark.data()[i] = (uint8_t) std::min(255.0f, 12.0f + dark.data()[i] * scale);
-    for (auto algo : {AlignmentAlgorithm::DEFAULT, AlignmentAlgorithm::HIGH_ACCURACY}) {
-      ReferenceMarker d0, d1;
-      d0.image.copy_from(m0.image);
-      d1.image.copy_from(m1.image);
-      d0.target_x = 119, d0.target_y = 273, d1.target_x = 456, d1.target_y = 138;
-      find_template(dark, d0, 20, 20, algo);
-      find_template(dark, d1, 20, 20, algo);
-      CHECK(std::abs(d0.found_x - 119) <= 1 && std::abs(d0.found_y - 273) <= 1,
-            "brightness x%.2f: marker0 found at %d,%d", scale, d0.found_x, d0.found_y);
-      CHECK(std::abs(d1.found_x - 456) <= 1 && std::abs(d1.found_y - 138) <= 1,
-            "brightness x%.2f: marker1 found at %d,%d", scale, d1.found_x, d1.found_y);
-    }
+    ReferenceMarker d0, d1;
+    d0.image.copy_from(m0.image);
+    d1.image.copy_from(m1.image);
+    d0.target_x = 119, d0.target_y = 273, d1.target_x = 456, d1.target_y = 138;
+    find_template(dark, d0, 20, 20);
+    find_template(dark, d1, 20, 20);
+    CHECK(std::abs(d0.found_x - 119) <= 1 && std::abs(d0.found_y - 273) <= 1,
+          "brightness x%.2f: marker0 found at %d,%d", scale, d0.found_x, d0.found_y);
+    CHECK(std::abs(d1.found_x - 456) <= 1 && std::abs(d1.found_y - 138) <= 1,
+          "brightness x%.2f: marker1 found at %d,%d", scale, d1.found_x, d1.found_y);
   }
 
   // digit ROI of config.ini (main.dig2 343 126 30 54) before alignment differs ...
   double before = region_diff(reference, moved, 343, 126, 30, 54);
   double ana_before = region_diff(reference, moved, 432, 230, 92, 92);
-  AlignmentResult res = align_image(moved, tmp, m0, m1, 20, 20, AlignmentAlgorithm::DEFAULT, false);
+  AlignmentResult res = align_image(moved, tmp, m0, m1, 20, 20, false);
   printf("alignment: dx %d dy %d angle %.2f\n", res.dx, res.dy, res.angle);
   double after = region_diff(reference, moved, 343, 126, 30, 54);
   printf("digit ROI mean difference: before %.1f, after %.1f\n", before, after);
@@ -111,18 +107,6 @@ int main(int argc, char **argv) {
   double ana = region_diff(reference, moved, 432, 230, 92, 92);
   printf("analog ROI mean difference: before %.1f, after %.1f\n", ana_before, ana);
   CHECK(ana < ana_before / 2, "analog ROI not improved by the alignment (%.1f -> %.1f)", ana_before, ana);
-
-  // fast algorithm: the second round reuses the position
-  RgbImage again;
-  again.copy_from(reference);
-  ReferenceMarker f0, f1;
-  f0.image.copy_from(m0.image);
-  f1.image.copy_from(m1.image);
-  f0.target_x = 119, f0.target_y = 273, f1.target_x = 456, f1.target_y = 138;
-  align_image(again, tmp, f0, f1, 20, 20, AlignmentAlgorithm::FAST, false);
-  again.copy_from(reference);
-  AlignmentResult fast = align_image(again, tmp, f0, f1, 20, 20, AlignmentAlgorithm::FAST, false);
-  CHECK(fast.fast_hit, "fast alignment did not reuse the previous position");
 
   // resize: a uniform region stays uniform, sizes are as requested
   RgbImage roi;
@@ -155,15 +139,14 @@ int main(int argc, char **argv) {
                         {1.7f, false, true, AlignmentAlgorithm::OFF, 20},
                         {-3.2f, false, false, AlignmentAlgorithm::DEFAULT, 20},
                         {0, false, true, AlignmentAlgorithm::DEFAULT, 20},
-                        {2.5f, false, true, AlignmentAlgorithm::HIGH_ACCURACY, 30},
+                        {2.5f, false, true, AlignmentAlgorithm::DEFAULT, 30},
                         {90, true, false, AlignmentAlgorithm::OFF, 20},
                         {91.5f, true, true, AlignmentAlgorithm::DEFAULT, 20},
-                        {0.8f, false, true, AlignmentAlgorithm::FAST, 20},
                         {0.8f, false, true, AlignmentAlgorithm::DEFAULT, 0},
                         {180, false, true, AlignmentAlgorithm::DEFAULT, 400}};
   const int rois[][4] = {{343, 126, 30, 54}, {432, 230, 92, 92}, {-10, -8, 40, 60}, {600, 440, 80, 70}, {0, 0, 640, 480}};
   for (const Case &cs : cases) {
-    for (int round = 0; round < (cs.algo == AlignmentAlgorithm::FAST ? 2 : 1); round++) {
+    {
       ReferenceMarker a0, a1, b0, b1;
       for (ReferenceMarker *m : {&a0, &b0}) {
         m->image.copy_from(m0.image);
@@ -173,37 +156,24 @@ int main(int argc, char **argv) {
         m->image.copy_from(m1.image);
         m->target_x = 456, m->target_y = 138;
       }
-      // fast algorithm: second round with the state of the first
-      for (int r = 0; r < round; r++) {
-        RgbImage full;
-        full.copy_from(moved);
-        rotate_image(full, tmp, cs.angle, full.width() / 2.0f, full.height() / 2.0f, cs.aa, cs.flip);
-        align_image(full, tmp, a0, a1, cs.search, cs.search, cs.algo, cs.aa);
-        Geometry g0;
-        RgbImage patch;
-        g0.set(moved.width(), moved.height(), cs.angle, cs.flip, cs.aa);
-        align_markers(moved, g0, b0, b1, cs.search, cs.search, cs.algo, patch);
-      }
       // old: the whole picture
       RgbImage full;
       full.copy_from(moved);
       rotate_image(full, tmp, cs.angle, full.width() / 2.0f, full.height() / 2.0f, cs.aa, cs.flip);
       AlignmentResult ra;
       if (cs.algo != AlignmentAlgorithm::OFF)
-        ra = align_image(full, tmp, a0, a1, cs.search, cs.search, cs.algo, cs.aa);
+        ra = align_image(full, tmp, a0, a1, cs.search, cs.search, cs.aa);
       // new: the mapping
       Geometry g;
       RgbImage patch;
       g.set(moved.width(), moved.height(), cs.angle, cs.flip, cs.aa);
       AlignmentResult rb;
       if (cs.algo != AlignmentAlgorithm::OFF)
-        rb = align_markers(moved, g, b0, b1, cs.search, cs.search, cs.algo, patch);
+        rb = align_markers(moved, g, b0, b1, cs.search, cs.search, patch);
       CHECK(g.width == full.width() && g.height == full.height(), "angle %.1f: size %dx%d vs %dx%d", cs.angle, g.width,
             g.height, full.width(), full.height());
-      CHECK(ra.dx == rb.dx && ra.dy == rb.dy && ra.angle == rb.angle && ra.fast_hit == rb.fast_hit &&
-                a0.fast_x == b0.fast_x && a1.fast_y == b1.fast_y && a0.fast_sad == b0.fast_sad,
-            "angle %.1f round %d: alignment %d,%d,%.3f,%d vs %d,%d,%.3f,%d", cs.angle, round, ra.dx, ra.dy, ra.angle,
-            ra.fast_hit, rb.dx, rb.dy, rb.angle, rb.fast_hit);
+      CHECK(ra.dx == rb.dx && ra.dy == rb.dy && ra.angle == rb.angle && a0.score == b0.score && a1.score == b1.score,
+            "angle %.1f: alignment %d,%d,%.3f vs %d,%d,%.3f", cs.angle, ra.dx, ra.dy, ra.angle, rb.dx, rb.dy, rb.angle);
       for (const auto &r : rois) {
         RgbImage old_roi, new_roi, region;
         old_roi.allocate(20, 32);
@@ -212,8 +182,8 @@ int main(int argc, char **argv) {
         render_region(moved, g, true, r[0], r[1], r[2], r[3], region, 255);
         cut_and_resize(region, 0, 0, r[2], r[3], new_roi);
         CHECK(memcmp(old_roi.data(), new_roi.data(), old_roi.size()) == 0,
-              "angle %.1f flip %d aa %d algo %d round %d: ROI %d,%d differs", cs.angle, cs.flip, cs.aa, (int) cs.algo,
-              round, r[0], r[1]);
+              "angle %.1f flip %d aa %d algo %d: ROI %d,%d differs", cs.angle, cs.flip, cs.aa, (int) cs.algo,
+              r[0], r[1]);
       }
     }
   }

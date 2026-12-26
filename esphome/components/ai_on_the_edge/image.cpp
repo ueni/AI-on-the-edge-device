@@ -370,26 +370,11 @@ void translate_image(RgbImage &img, RgbImage &tmp, int dx, int dy) {
 // Template matching / alignment
 // ---------------------------------------------------------------------------------------------
 
-static float similarity_sad(const RgbImage &img, const RgbImage &tpl, int start_x, int start_y) {
-  uint64_t sum = 0;
-  const int tw = tpl.width(), th = tpl.height();
-  for (int y = 0; y < th; y++) {
-    const uint8_t *po = img.pixel(start_x, start_y + y);
-    const uint8_t *pt = tpl.pixel(0, y);
-    for (int i = 0; i < tw * 3; i++) {
-      int d = (int) pt[i] - (int) po[i];
-      sum += (uint32_t) (d * d);
-    }
-  }
-  return sqrtf((float) sum) / (float) (tw * th * 3);
-}
-
-bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, int search_y, AlignmentAlgorithm algo,
-                   float sad_criteria) {
+void find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, int search_y) {
   const RgbImage &tpl = marker.image;
   const int tw = tpl.width(), th = tpl.height();
   if (!tpl.valid() || tw > img.width() || th > img.height())
-    return false;
+    return;
 
   if (search_x <= 0)
     search_x = img.width();
@@ -401,21 +386,12 @@ bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, i
   int y_start = std::max(marker.target_y - search_y, 0);
   int y_stop = std::min(marker.target_y + search_y, img.height() - th);
 
-  if (algo == AlignmentAlgorithm::FAST && marker.fast_x > -1 && marker.fast_y > -1 &&
-      marker.fast_x <= img.width() - tw && marker.fast_y <= img.height() - th) {
-    float sad = similarity_sad(img, tpl, marker.fast_x, marker.fast_y);
-    if (fabsf(sad - marker.fast_sad) <= sad_criteria) {
-      marker.found_x = marker.fast_x;
-      marker.found_y = marker.fast_y;
-      return true;
-    }
-  }
-
   // Zero-mean normalized cross-correlation: independent of the brightness and contrast of the picture
   // (a marker cut from a brighter or darker picture than the current one is still found). The
   // original firmware compares the pixels directly (sum of squared differences); with a changed
   // exposure that prefers the brightest place in the search range instead of the marker.
-  const int channels = (algo == AlignmentAlgorithm::DEFAULT) ? 1 : 3;
+  // on the red channel (the "standard" algorithm of the original firmware)
+  constexpr int channels = 1;
   const int64_t n = (int64_t) tw * th * channels;
   int64_t sum_t = 0, sum_t2 = 0;
   for (int ty = 0; ty < th; ty++) {
@@ -433,7 +409,7 @@ bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, i
   marker.found_x = marker.target_x;
   marker.found_y = marker.target_y;
   if (var_t <= 0)
-    return false;  // a plain marker cannot be found
+    return;  // a plain marker cannot be found
 
   // Sums of the picture (and of its squares) over every window from integral images of the search
   // region: per position only the products with the marker remain to be summed up.
@@ -503,13 +479,8 @@ bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, i
         const uint8_t *po = img.pixel(xo, yo + ty);
         const uint8_t *pt = tpl.pixel(0, ty);
         uint32_t sit = 0;  // one row: no overflow (tw <= 128)
-        if (channels == 1) {
-          for (int tx = 0; tx < tw; tx++)
-            sit += (uint32_t) po[3 * tx] * pt[3 * tx];
-        } else {
-          for (int i = 0; i < tw * 3; i++)
-            sit += (uint32_t) po[i] * pt[i];
-        }
+        for (int tx = 0; tx < tw; tx++)
+          sit += (uint32_t) po[3 * tx] * pt[3 * tx];
         sum_it += sit;
       }
       const double score = (double) (n * sum_it - sum_i * sum_t) / sqrt(var_i * var_t);
@@ -524,21 +495,13 @@ bool find_template(const RgbImage &img, ReferenceMarker &marker, int search_x, i
     }
   }
   marker.score = (float) best;
-
-  if (algo == AlignmentAlgorithm::FAST) {
-    marker.fast_x = marker.found_x;
-    marker.fast_y = marker.found_y;
-    marker.fast_sad = similarity_sad(img, tpl, marker.found_x, marker.found_y);
-  }
-  return false;
 }
 
 AlignmentResult align_image(RgbImage &img, RgbImage &tmp, ReferenceMarker &ref0, ReferenceMarker &ref1, int search_x,
-                            int search_y, AlignmentAlgorithm algo, bool antialiasing) {
+                            int search_y, bool antialiasing) {
   AlignmentResult res;
-  bool similar0 = find_template(img, ref0, search_x, search_y, algo);
-  bool similar1 = find_template(img, ref1, search_x, search_y, algo);
-  res.fast_hit = similar0 && similar1;
+  find_template(img, ref0, search_x, search_y);
+  find_template(img, ref1, search_x, search_y);
 
   res.dx = ref0.target_x - ref0.found_x;
   res.dy = ref0.target_y - ref0.found_y;
@@ -555,11 +518,10 @@ AlignmentResult align_image(RgbImage &img, RgbImage &tmp, ReferenceMarker &ref0,
   return res;
 }
 
-// find_template on the rotated picture, of which only the search range (and the last position of the
-// fast algorithm) is rendered. The marker coordinates are moved into the region and back; the search
+// find_template on the rotated picture, of which only the search range is rendered. The marker coordinates are moved into the region and back; the search
 // range inside the region is the same as in the whole picture (the region ends at its borders).
-static bool find_in_region(const RgbImage &raw, const Geometry &g, ReferenceMarker &marker, int search_x,
-                           int search_y, AlignmentAlgorithm algo, RgbImage &patch) {
+static void find_in_region(const RgbImage &raw, const Geometry &g, ReferenceMarker &marker, int search_x,
+                           int search_y, RgbImage &patch) {
   const int W = g.width, H = g.height, tw = marker.image.width(), th = marker.image.height();
   int x0 = 0, y0 = 0, x1 = W, y1 = H;  // whole picture where the search range is degenerate
   if (marker.image.valid() && tw <= W && th <= H) {
@@ -568,35 +530,27 @@ static bool find_in_region(const RgbImage &raw, const Geometry &g, ReferenceMark
     const int y_start = std::max(marker.target_y - sy, 0), y_stop = std::min(marker.target_y + sy, H - th);
     if (x_start <= x_stop && y_start <= y_stop) {
       x0 = x_start, x1 = x_stop + tw, y0 = y_start, y1 = y_stop + th;
-      if (algo == AlignmentAlgorithm::FAST && marker.fast_x > -1 && marker.fast_y > -1 && marker.fast_x <= W - tw &&
-          marker.fast_y <= H - th) {
-        x0 = std::min(x0, marker.fast_x), x1 = std::max(x1, marker.fast_x + tw);
-        y0 = std::min(y0, marker.fast_y), y1 = std::max(y1, marker.fast_y + th);
-      }
     }
   }
   if (!render_region(raw, g, false, x0, y0, x1 - x0, y1 - y0, patch, FILL_VALUE)) {
     marker.found_x = marker.target_x;
     marker.found_y = marker.target_y;
-    return false;
+    return;
   }
   auto move = [&marker](int dx, int dy) {
     marker.target_x += dx, marker.target_y += dy;
     marker.found_x += dx, marker.found_y += dy;
-    marker.fast_x += dx, marker.fast_y += dy;  // -1 (none) stays below 0 inside the region and is -1 again
   };
   move(-x0, -y0);
-  const bool fast = find_template(patch, marker, search_x, search_y, algo);
+  find_template(patch, marker, search_x, search_y);
   move(x0, y0);
-  return fast;
 }
 
 AlignmentResult align_markers(const RgbImage &raw, Geometry &g, ReferenceMarker &ref0, ReferenceMarker &ref1,
-                              int search_x, int search_y, AlignmentAlgorithm algo, RgbImage &patch) {
+                              int search_x, int search_y, RgbImage &patch) {
   AlignmentResult res;
-  bool similar0 = find_in_region(raw, g, ref0, search_x, search_y, algo, patch);
-  bool similar1 = find_in_region(raw, g, ref1, search_x, search_y, algo, patch);
-  res.fast_hit = similar0 && similar1;
+  find_in_region(raw, g, ref0, search_x, search_y, patch);
+  find_in_region(raw, g, ref1, search_x, search_y, patch);
 
   res.dx = ref0.target_x - ref0.found_x;
   res.dy = ref0.target_y - ref0.found_y;

@@ -416,8 +416,8 @@ Configuration JSON:
 
 `camera` is optional (expert mode); keys that are missing keep the YAML/sensor value.
 
-`algorithm`: `default` (red channel), `high_accuracy` (all channels), `fast` (reuse the last
-position while it still matches), `off`. `max_rate_type`: `absolute` or `rate` (per minute).
+`algorithm`: `default` (standard: the red channel) or `off`. The modes `high_accuracy` and `fast`
+of the original firmware were removed; settings that still name them use `default`. `max_rate_type`: `absolute` or `rate` (per minute).
 `previous_value_max_age` is in minutes.
 
 ## Emulation (QEMU)
