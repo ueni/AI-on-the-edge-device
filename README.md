@@ -2,6 +2,13 @@
 
 <p align="center">Reads your water, gas or electricity meter with a small camera and sends the value to Home Assistant.</p>
 
+<p align="center">
+  <a href="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/build.yaml"><img alt="Build" src="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/build.yaml/badge.svg?branch=ESPHome"></a>
+  <a href="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/release.yaml"><img alt="Release build" src="https://github.com/ueni/ESPHome-AI-Meter/actions/workflows/release.yaml/badge.svg"></a>
+  <a href="https://github.com/ueni/ESPHome-AI-Meter/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ueni/ESPHome-AI-Meter?label=release"></a>
+  <a href="https://github.com/sponsors/ueni"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors"></a>
+</p>
+
 An ESP32-CAM (a camera board for about 10 €) hangs in front of your meter, takes a picture every few
 minutes, reads the digits and dials with a small neural network right on the board, and reports the
 value to Home Assistant. No cloud, no SD card, no soldering.
@@ -171,6 +178,17 @@ interface and in Home Assistant, device info and the entity *Firmware version*; 
 web interface installs updates (*Device › Firmware*, also automatically). The OTA password of the
 release comes from the repository secret `OTA_PASSWORD` (*Settings › Secrets and variables ›
 Actions*); without it the release build stops.
+
+## Support the project
+
+ESPHome - AI Meter is free and developed in spare time. If it saves you a trip to the basement
+every month, you can support the work with [GitHub Sponsors](https://github.com/sponsors/ueni): it pays
+for test hardware and the time for new features, fixes and support. Thank you!
+
+<a href="https://github.com/sponsors/ueni"><img alt="Sponsor ueni on GitHub" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?style=for-the-badge&logo=githubsponsors"></a>
+
+Please also consider supporting [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device),
+the project this one is based on.
 
 ## Licenses
 
